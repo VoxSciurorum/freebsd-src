@@ -1030,6 +1030,7 @@ int
 fuse_internal_init_callback(struct fuse_ticket *tick, struct uio *uio)
 {
 	int err = 0;
+	uint32_t max_write;
 	struct fuse_data *data = tick->tk_data;
 	struct fuse_init_out *fiio = NULL;
 
@@ -1060,7 +1061,9 @@ fuse_internal_init_callback(struct fuse_ticket *tick, struct uio *uio)
 	if (fuse_libabi_geq(data, 7, 5)) {
 		if (fticket_resp(tick)->len == sizeof(struct fuse_init_out) ||
 		    fticket_resp(tick)->len == FUSE_COMPAT_22_INIT_OUT_SIZE) {
-			data->max_write = fiio->max_write;
+			max_write = MIN(fiio->max_write, 1024U * 1024U);
+			max_write = MAX(max_write, 4096);
+			data->max_write = max_write;
 			if (fiio->flags & FUSE_ASYNC_READ)
 				data->dataflags |= FSESS_ASYNC_READ;
 			if (fiio->flags & FUSE_POSIX_LOCKS)
