@@ -206,7 +206,7 @@ fuse_interrupt_send(struct fuse_ticket *otick, int err)
 				STAILQ_REMOVE(&otick->tk_data->ms_head, tick,
 					fuse_ticket, tk_ms_link);
 				otick->tk_data->ms_count--;
-				otick->tk_ms_link.stqe_next = NULL;
+				otick->tk_ms_queued = false;
 				fuse_lck_mtx_unlock(data->ms_mtx);
 
 				fuse_lck_mtx_lock(otick->tk_aw_mtx);

@@ -98,7 +98,7 @@ void fiov_adjust(struct fuse_iov *fiov, size_t size);
 	    ("FUSE: ticket still on answer delivery list %p", (ftick)))
 
 #define FUSE_ASSERT_MS_DONE(ftick)				\
-	KASSERT((ftick)->tk_ms_link.stqe_next == NULL,		\
+	KASSERT(!(ftick)->tk_ms_queued,				\
 	    ("FUSE: ticket still on message list %p", (ftick)))
 
 struct fuse_ticket;
@@ -122,6 +122,12 @@ struct fuse_ticket {
 	/* fields for initiating an upgoing message */
 	struct fuse_iov			tk_ms_fiov;
 	STAILQ_ENTRY(fuse_ticket)	tk_ms_link;
+	/*
+	 * The ticket is on the message queue.  The link can't tell: the
+	 * queue's last element has no successor either.  Protected by the
+	 * session's ms_mtx.
+	 */
+	bool				tk_ms_queued;
 
 	/* fields for handling answers coming from userspace */
 	struct fuse_iov			tk_aw_fiov;
@@ -323,8 +329,10 @@ static inline void
 fuse_ms_push(struct fuse_ticket *ftick)
 {
 	mtx_assert(&ftick->tk_data->ms_mtx, MA_OWNED);
+	FUSE_ASSERT_MS_DONE(ftick);
 	refcount_acquire(&ftick->tk_refcount);
 	STAILQ_INSERT_TAIL(&ftick->tk_data->ms_head, ftick, tk_ms_link);
+	ftick->tk_ms_queued = true;
 	ftick->tk_data->ms_count++;
 }
 
@@ -333,8 +341,10 @@ static inline void
 fuse_ms_push_head(struct fuse_ticket *ftick)
 {
 	mtx_assert(&ftick->tk_data->ms_mtx, MA_OWNED);
+	FUSE_ASSERT_MS_DONE(ftick);
 	refcount_acquire(&ftick->tk_refcount);
 	STAILQ_INSERT_HEAD(&ftick->tk_data->ms_head, ftick, tk_ms_link);
+	ftick->tk_ms_queued = true;
 	ftick->tk_data->ms_count++;
 }
 
@@ -348,10 +358,8 @@ fuse_ms_pop(struct fuse_data *data)
 	if ((ftick = STAILQ_FIRST(&data->ms_head))) {
 		STAILQ_REMOVE_HEAD(&data->ms_head, tk_ms_link);
 		data->ms_count--;
-#ifdef INVARIANTS
 		MPASS(data->ms_count >= 0);
-		ftick->tk_ms_link.stqe_next = NULL;
-#endif
+		ftick->tk_ms_queued = false;
 	}
 
 	return (ftick);
