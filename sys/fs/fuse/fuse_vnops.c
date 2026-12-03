@@ -918,9 +918,7 @@ fuse_vnop_close(struct vop_close_args *ap)
 			 * Ignore errors setting when setting atime.  That
 			 * should not cause close(2) to fail.
 			 */
-			CACHED_ATTR_LOCK(vp);
 			fuse_internal_setattr(vp, &vap, td, NULL);
-			CACHED_ATTR_UNLOCK(vp);
 		}
 	}
 	/* TODO: close the file handle, if we're sure it's no longer used */
