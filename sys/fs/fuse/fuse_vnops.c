@@ -2946,6 +2946,14 @@ fuse_vnop_setextattr(struct vop_setextattr_args *ap)
 	if (err)
 		return err;
 
+	/*
+	 * The whole value goes into one request, in kernel memory.  The
+	 * caller's length is limited only by IOSIZE_MAX.
+	 */
+	if (uio->uio_resid > FUSE_XATTR_SIZE_MAX)
+		return (EXTERROR(E2BIG, "The extended attribute value is "
+		    "too large"));
+
 	/* Default to looking for user attributes. */
 	if (ap->a_attrnamespace == EXTATTR_NAMESPACE_SYSTEM)
 		prefix = EXTATTR_NAMESPACE_SYSTEM_STRING;

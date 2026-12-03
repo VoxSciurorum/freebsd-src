@@ -1089,6 +1089,30 @@ TEST_F(Setxattr, user)
 }
 
 /*
+ * A value larger than 64 KiB is refused, and is not sent to the server.  The
+ * kernel must not size an allocation from whatever length the caller gives.
+ */
+TEST_F(Setxattr, too_big)
+{
+	uint64_t ino = 42;
+	const size_t value_len = 65536 + 1;
+	int ns = EXTATTR_NAMESPACE_USER;
+	char *value;
+	ssize_t r;
+
+	value = (char *)calloc(1, value_len);
+	ASSERT_NE(nullptr, value);
+
+	expect_lookup(RELPATH, ino, S_IFREG | 0644, 0, 1);
+
+	r = extattr_set_file(FULLPATH, ns, "foo", value, value_len);
+	ASSERT_EQ(-1, r);
+	EXPECT_EQ(E2BIG, errno);
+
+	free(value);
+}
+
+/*
  * Successfully set a system attribute.
  */
 TEST_F(Setxattr, system)
