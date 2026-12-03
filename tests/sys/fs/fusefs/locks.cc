@@ -562,6 +562,90 @@ TEST_F(Setlk, set)
 	leak(fd);
 }
 
+/*
+ * A negative l_len locks the bytes before l_start, not after it.
+ */
+TEST_F(Setlk, set_negative_len)
+{
+	const char FULLPATH[] = "mountpoint/some_file.txt";
+	const char RELPATH[] = "some_file.txt";
+	uint64_t ino = 42;
+	struct flock fl;
+	int fd;
+	pid_t pid = getpid();
+
+	expect_lookup(RELPATH, ino);
+	expect_open(ino, 0, 1);
+	expect_setlk(ino, pid, 10, 1009, F_RDLCK, 0);
+
+	fd = open(FULLPATH, O_RDWR);
+	ASSERT_LE(0, fd) << strerror(errno);
+	fl.l_start = 1010;
+	fl.l_len = -1000;
+	fl.l_pid = 0;
+	fl.l_type = F_RDLCK;
+	fl.l_whence = SEEK_SET;
+	fl.l_sysid = 0;
+	ASSERT_NE(-1, fcntl(fd, F_SETLK, &fl)) << strerror(errno);
+	leak(fd);
+}
+
+/*
+ * A range that ends beyond the largest offset is an error, and is not sent to
+ * the server.
+ */
+TEST_F(Setlk, overflow)
+{
+	const char FULLPATH[] = "mountpoint/some_file.txt";
+	const char RELPATH[] = "some_file.txt";
+	uint64_t ino = 42;
+	struct flock fl;
+	int fd;
+
+	expect_lookup(RELPATH, ino);
+	expect_open(ino, 0, 1);
+
+	fd = open(FULLPATH, O_RDWR);
+	ASSERT_LE(0, fd) << strerror(errno);
+	fl.l_start = OFFSET_MAX - 1;
+	fl.l_len = 1000;
+	fl.l_pid = 0;
+	fl.l_type = F_RDLCK;
+	fl.l_whence = SEEK_SET;
+	fl.l_sysid = 0;
+	ASSERT_EQ(-1, fcntl(fd, F_SETLK, &fl));
+	ASSERT_EQ(EOVERFLOW, errno);
+	leak(fd);
+}
+
+/*
+ * An invalid l_whence is an error.  The kernel used to return with the vnode
+ * still locked; then the unmount at the end of this test never finished.
+ */
+TEST_F(Setlk, bad_whence)
+{
+	const char FULLPATH[] = "mountpoint/some_file.txt";
+	const char RELPATH[] = "some_file.txt";
+	uint64_t ino = 42;
+	struct flock fl;
+	int fd;
+
+	expect_lookup(RELPATH, ino);
+	expect_open(ino, 0, 1);
+
+	fd = open(FULLPATH, O_RDWR);
+	ASSERT_LE(0, fd) << strerror(errno);
+	fl.l_start = 10;
+	fl.l_len = 1000;
+	fl.l_pid = 0;
+	fl.l_type = F_RDLCK;
+	fl.l_whence = 99;
+	fl.l_sysid = 0;
+	ASSERT_EQ(-1, fcntl(fd, F_SETLK, &fl));
+	ASSERT_EQ(EINVAL, errno);
+	leak(fd);
+}
+
 /* l_len = 0 is a flag value that means to lock until EOF */
 TEST_F(Setlk, set_eof)
 {

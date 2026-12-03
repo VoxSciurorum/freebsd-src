@@ -548,7 +548,7 @@ fuse_vnop_advlock(struct vop_advlock_args *ap)
 	struct fuse_lk_out *flo;
 	struct vattr vattr;
 	enum fuse_opcode op;
-	off_t size, start;
+	off_t end, size, start;
 	int dataflags, err;
 	int flags = ap->a_flags;
 
@@ -608,7 +608,32 @@ fuse_vnop_advlock(struct vop_advlock_args *ap)
 		break;
 
 	default:
-		return (EXTERROR(EINVAL, "Unsupported offset type"));
+		err = EXTERROR(EINVAL, "Unsupported offset type");
+		goto out;
+	}
+
+	/* Find the last byte of the range, as lf_advlockasync does */
+	if (start < 0) {
+		err = EXTERROR(EINVAL, "Lock range starts before offset 0");
+		goto out;
+	}
+	if (fl->l_len < 0) {
+		/* The range ends just before start */
+		if (start == 0 || start + fl->l_len < 0) {
+			err = EXTERROR(EINVAL,
+			    "Lock range starts before offset 0");
+			goto out;
+		}
+		end = start - 1;
+		start += fl->l_len;
+	} else if (fl->l_len == 0) {
+		end = INT64_MAX;
+	} else {
+		if (fl->l_len - 1 > OFF_MAX - start) {
+			err = EXTERROR(EOVERFLOW, "Lock range is too large");
+			goto out;
+		}
+		end = start + fl->l_len - 1;
 	}
 
 	err = fuse_filehandle_get_anyflags(vp, &fufh, cred, pid);
@@ -622,15 +647,11 @@ fuse_vnop_advlock(struct vop_advlock_args *ap)
 	fli->fh = fufh->fh_id;
 	fli->owner = td->td_proc->p_pid;
 	fli->lk.start = start;
-	if (fl->l_len != 0)
-		fli->lk.end = start + fl->l_len - 1;
-	else
-		fli->lk.end = INT64_MAX;
+	fli->lk.end = end;
 	fli->lk.type = fl->l_type;
 	fli->lk.pid = td->td_proc->p_pid;
 
 	err = fdisp_wait_answ(&fdi);
-	fdisp_destroy(&fdi);
 
 	if (err == 0 && op == FUSE_GETLK) {
 		flo = fdi.answ;
@@ -646,6 +667,8 @@ fuse_vnop_advlock(struct vop_advlock_args *ap)
 			fl->l_start = flo->lk.start;
 		}
 	}
+	/* Not before the answer has been read: it belongs to the ticket */
+	fdisp_destroy(&fdi);
 
 out:
 	VOP_UNLOCK(vp);
