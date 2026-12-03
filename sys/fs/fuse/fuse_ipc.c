@@ -191,7 +191,7 @@ fuse_interrupt_send(struct fuse_ticket *otick, int err)
 	struct fuse_interrupt_in *fii;
 	struct fuse_in_header *ftick_hdr;
 	struct fuse_data *data = otick->tk_data;
-	struct fuse_ticket *tick, *xtick;
+	struct fuse_ticket *atick, *tick, *xtick;
 	struct ucred reused_creds;
 
 	if (otick->irq_unique == 0) {
@@ -209,6 +209,22 @@ fuse_interrupt_send(struct fuse_ticket *otick, int err)
 				otick->tk_ms_queued = false;
 				fuse_lck_mtx_unlock(data->ms_mtx);
 
+				/*
+				 * The daemon will never see this request, so
+				 * it will never answer it.  Take the ticket
+				 * off the answer list too, before its owner
+				 * wakes up and reuses or drops it.
+				 */
+				fuse_lck_mtx_lock(data->aw_mtx);
+				TAILQ_FOREACH(atick, &data->aw_head,
+				    tk_aw_link) {
+					if (atick == otick) {
+						fuse_aw_remove(otick);
+						break;
+					}
+				}
+				fuse_lck_mtx_unlock(data->aw_mtx);
+
 				fuse_lck_mtx_lock(otick->tk_aw_mtx);
 				if (!fticket_answered(otick)) {
 					fticket_set_answered(otick);
@@ -217,7 +233,11 @@ fuse_interrupt_send(struct fuse_ticket *otick, int err)
 				}
 				fuse_lck_mtx_unlock(otick->tk_aw_mtx);
 
-				fuse_ticket_drop(tick);
+				/* The answer list's reference */
+				if (atick != NULL)
+					fuse_ticket_drop(otick);
+				/* The message queue's reference */
+				fuse_ticket_drop(otick);
 				return;
 			}
 		}
