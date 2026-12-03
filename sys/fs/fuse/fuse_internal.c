@@ -201,7 +201,13 @@ fuse_internal_access(struct vnode *vp,
 	if (dataflags & FSESS_DEFAULT_PERMISSIONS) {
 		struct vattr va;
 
-		fuse_internal_getattr(vp, &va, cred, td);
+		/*
+		 * Without the attributes there is nothing to check against;
+		 * va is not filled in when this fails.
+		 */
+		err = fuse_internal_getattr(vp, &va, cred, td);
+		if (err)
+			return (err);
 		return vaccess(vp->v_type, va.va_mode, va.va_uid,
 		    va.va_gid, mode, cred);
 	}
@@ -1350,7 +1356,14 @@ fuse_internal_clear_suid_on_write(struct vnode *vp, struct ucred *cred,
 
 	if (dataflags & FSESS_DEFAULT_PERMISSIONS) {
 		if (priv_check_cred(cred, PRIV_VFS_RETAINSUGID)) {
-			fuse_internal_getattr(vp, &va, cred, td);
+			/*
+			 * If we can't learn the mode, we can't tell whether
+			 * there is anything to clear, nor what to set it to.
+			 * Like a failure of the SETATTR below, that is not
+			 * reported: the write has already succeeded.
+			 */
+			if (fuse_internal_getattr(vp, &va, cred, td) != 0)
+				return;
 			if (va.va_mode & (S_ISUID | S_ISGID)) {
 				mode_t mode = va.va_mode & ~(S_ISUID | S_ISGID);
 				/* Clear all vattr fields except mode */
