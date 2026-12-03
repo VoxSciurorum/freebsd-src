@@ -1145,6 +1145,10 @@ fuse_internal_send_init(struct fuse_data *data, struct thread *td)
 /* 
  * Send a FUSE_SETATTR operation with no permissions checks.  If cred is NULL,
  * send the request with root credentials
+ *
+ * The vnode must be locked, but the lock may be shared.  The cached
+ * attributes must not be locked by the caller: this function sleeps, and with
+ * a shared vnode lock CACHED_ATTR_LOCK is a mutex.
  */
 int fuse_internal_setattr(struct vnode *vp, struct vattr *vap,
 	struct thread *td, struct ucred *cred)
@@ -1159,7 +1163,7 @@ int fuse_internal_setattr(struct vnode *vp, struct vattr *vap,
 	bool sizechanged = false;
 	__enum_uint8(vtype) vtyp;
 
-	ASSERT_CACHED_ATTRS_LOCKED(vp);
+	ASSERT_VOP_LOCKED(vp, __func__);
 
 	mp = vnode_mount(vp);
 	fvdat = VTOFUD(vp);
@@ -1167,6 +1171,8 @@ int fuse_internal_setattr(struct vnode *vp, struct vattr *vap,
 
 	fdisp_init(&fdi, sizeof(*fsai));
 	fdisp_make_vp(&fdi, FUSE_SETATTR, vp, td, cred);
+
+	CACHED_ATTR_LOCK(vp);
 	if (!cred) {
 		fdi.finh->uid = 0;
 		fdi.finh->gid = 0;
@@ -1227,12 +1233,21 @@ int fuse_internal_setattr(struct vnode *vp, struct vattr *vap,
 		fsai->mode = vap->va_mode & ALLPERMS;
 		fsai->valid |= FATTR_MODE;
 	}
+	/*
+	 * Don't hold the cached attributes across the wait for the server.
+	 * The vnode lock keeps mtime, ctime and the size as they are.  Only
+	 * atime can change under a shared lock; if a read updates it while we
+	 * wait, that update is lost.
+	 */
+	CACHED_ATTR_UNLOCK(vp);
 	if (!fsai->valid) {
 		goto out;
 	}
 
 	if ((err = fdisp_wait_answ(&fdi)))
 		goto out;
+
+	CACHED_ATTR_LOCK(vp);
 	vtyp = IFTOVT(((struct fuse_attr_out *)fdi.answ)->attr.mode);
 
 	if (vnode_vtype(vp) != vtyp) {
@@ -1265,6 +1280,7 @@ int fuse_internal_setattr(struct vnode *vp, struct vattr *vap,
 			fao->attr_valid_nsec, NULL, false);
 		getnanouptime(&fvdat->last_local_modify);
 	}
+	CACHED_ATTR_UNLOCK(vp);
 
 out:
 	fdisp_destroy(&fdi);
