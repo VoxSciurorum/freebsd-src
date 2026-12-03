@@ -350,6 +350,90 @@ TEST_F(Getxattr, user)
 }
 
 /*
+ * A buggy or malicious server returns more data than the kernel asked for.
+ * The kernel should refuse the reply with EINVAL rather than hold it in
+ * memory, and fail the syscall with EIO.
+ */
+TEST_F(Getxattr, too_long)
+{
+	uint64_t ino = 42;
+	char data[8];
+	int ns = EXTATTR_NAMESPACE_USER;
+
+	expect_lookup(RELPATH, ino, S_IFREG | 0644, 0, 1);
+	expect_getxattr(ino, "user.foo",
+		ReturnImmediate([&](auto in __unused, auto& out) {
+			memset((void*)out.body.bytes, 'x', 2 * sizeof(data));
+			out.header.len = sizeof(out.header) + 2 * sizeof(data);
+			out.expected_errno = EINVAL;
+		})
+	);
+
+	ASSERT_EQ(-1, extattr_get_file(FULLPATH, ns, "foo", data,
+		sizeof(data)));
+	EXPECT_EQ(EIO, errno);
+}
+
+/*
+ * A buggy or malicious server answers a request for an attribute's size with
+ * no size.  The kernel should refuse the reply rather than use whatever its
+ * buffer last held.
+ */
+TEST_F(Getxattr, size_only_short)
+{
+	uint64_t ino = 42;
+	int ns = EXTATTR_NAMESPACE_USER;
+
+	expect_lookup(RELPATH, ino, S_IFREG | 0644, 0, 1);
+	expect_getxattr(ino, "user.foo",
+		ReturnImmediate([](auto in __unused, auto& out) {
+			out.header.len = sizeof(out.header);
+			out.expected_errno = EINVAL;
+		})
+	);
+
+	ASSERT_EQ(-1, extattr_get_file(FULLPATH, ns, "foo", NULL, 0));
+	EXPECT_EQ(EIO, errno);
+}
+
+/*
+ * However large the caller's buffer is, the kernel does not offer the server
+ * more space than the largest attribute value that Linux allows.
+ */
+TEST_F(Getxattr, big_buffer)
+{
+	uint64_t ino = 42;
+	const uint32_t size_max = 65536;
+	const char value[] = "whatever";
+	ssize_t value_len = strlen(value) + 1;
+	size_t datalen = 2 * size_max;
+	char *data;
+	int ns = EXTATTR_NAMESPACE_USER;
+	ssize_t r;
+
+	data = new char[datalen];
+
+	expect_lookup(RELPATH, ino, S_IFREG | 0644, 0, 1);
+	EXPECT_CALL(*m_mock, process(
+		ResultOf([=](auto in) {
+			return (in.header.opcode == FUSE_GETXATTR &&
+				in.header.nodeid == ino &&
+				in.body.getxattr.size == size_max);
+		}, Eq(true)),
+		_)
+	).WillOnce(Invoke(ReturnImmediate([&](auto in __unused, auto& out) {
+		memcpy((void*)out.body.bytes, value, value_len);
+		out.header.len = sizeof(out.header) + value_len;
+	})));
+
+	r = extattr_get_file(FULLPATH, ns, "foo", data, datalen);
+	ASSERT_EQ(value_len, r)  << strerror(errno);
+	EXPECT_STREQ(value, data);
+
+	delete[] data;
+}
+
+/*
  * If the filesystem returns ENOSYS, then it will be treated as a permanent
  * failure and all future VOP_LISTEXTATTR calls will fail with EOPNOTSUPP
  * without querying the filesystem daemon
@@ -719,6 +803,56 @@ TEST_F(Listxattr, size_only_really_big)
 
 	ASSERT_EQ(11000, extattr_list_file(FULLPATH, ns, NULL, 0))
 		<< strerror(errno);
+}
+
+/*
+ * A buggy or malicious server returns a longer list than the kernel asked
+ * for.  The kernel should refuse the reply with EINVAL, and fail the syscall
+ * with EIO.
+ */
+TEST_F(Listxattr, too_long)
+{
+	uint64_t ino = 42;
+	int ns = EXTATTR_NAMESPACE_USER;
+	char attrs0[9] = "user.foo";
+	char attrs1[18] = "user.foo\0user.bar";
+
+	expect_lookup(RELPATH, ino, S_IFREG | 0644, 0, 1);
+	expect_listxattr(ino, 0, ReturnImmediate([&](auto i __unused, auto& out)
+	{
+		out.body.listxattr.size = sizeof(attrs0);
+		SET_OUT_HEADER_LEN(out, listxattr);
+	}));
+	expect_listxattr(ino, sizeof(attrs0),
+		ReturnImmediate([&](auto in __unused, auto& out) {
+			memcpy((char*)out.body.bytes, attrs1, sizeof(attrs1));
+			out.header.len = sizeof(fuse_out_header) +
+			    sizeof(attrs1);
+			out.expected_errno = EINVAL;
+		})
+	);
+
+	ASSERT_EQ(-1, extattr_list_file(FULLPATH, ns, NULL, 0));
+	EXPECT_EQ(EIO, errno);
+}
+
+/*
+ * A buggy or malicious server claims a list that is longer than the longest
+ * that Linux allows.  The kernel should not offer it that much space.
+ */
+TEST_F(Listxattr, size_only_too_big)
+{
+	uint64_t ino = 42;
+	int ns = EXTATTR_NAMESPACE_USER;
+
+	expect_lookup(RELPATH, ino, S_IFREG | 0644, 0, 1);
+	expect_listxattr(ino, 0, ReturnImmediate([](auto i __unused, auto& out) {
+		out.body.listxattr.size = 65537;
+		SET_OUT_HEADER_LEN(out, listxattr);
+	}));
+
+	ASSERT_EQ(-1, extattr_list_file(FULLPATH, ns, NULL, 0));
+	EXPECT_EQ(E2BIG, errno);
 }
 
 /* 

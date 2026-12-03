@@ -2855,11 +2855,12 @@ fuse_vnop_getextattr(struct vop_getextattr_args *ap)
 	 * issuing the actual request.  If we pass in 0, we get back struct
 	 * fuse_getxattr_out.  If we pass in a non-zero size, we get back
 	 * that much data, without the struct fuse_getxattr_out header.
+	 * The server answers ERANGE if the attribute is larger.
 	 */
 	if (uio == NULL)
 		get_xattr_in->size = 0;
 	else
-		get_xattr_in->size = uio->uio_resid;
+		get_xattr_in->size = MIN(uio->uio_resid, FUSE_XATTR_SIZE_MAX);
 
 	attr_str = (char *)fdi.indata + sizeof(*get_xattr_in);
 	snprintf(attr_str, len, "%s%c%s", prefix, extattr_namespace_separator,
@@ -3150,6 +3151,12 @@ fuse_vnop_listextattr(struct vop_listextattr_args *ap)
 	}
 
 	list_xattr_out = fdi.answ;
+	if (list_xattr_out->size > FUSE_XATTR_LIST_MAX) {
+		/* We would have to offer the server that much space */
+		err = EXTERROR(E2BIG,
+		    "The list of extended attributes is too long");
+		goto out;
+	}
 	linux_list_len = list_xattr_out->size;
 	if (linux_list_len == 0) {
 		if (ap->a_size != NULL)
@@ -3178,16 +3185,13 @@ fuse_vnop_listextattr(struct vop_listextattr_args *ap)
 		goto out;
 
 	linux_list = fdi.answ;
-	/* FUSE doesn't allow the server to return more data than requested */
-	if (fdi.iosize > linux_list_len) {
-		fuse_warn(data, FSESS_WARN_LSEXTATTR_LONG,
-			"server returned "
-			"more extended attribute data than requested; "
-			"should've returned ERANGE instead.");
-	} else {
-		/* But returning less data is fine */
-		linux_list_len = fdi.iosize;
-	}
+	/*
+	 * FUSE doesn't allow the server to return more data than requested,
+	 * and fuse_body_audit has seen to that.  But returning less data is
+	 * fine.
+	 */
+	MPASS(fdi.iosize <= (size_t)linux_list_len);
+	linux_list_len = fdi.iosize;
 
 	/*
 	 * Retrieve the BSD compatible list values.

@@ -73,6 +73,18 @@
 #include "fuse_ipc.h"
 #include "fuse_node.h"
 
+/*
+ * The largest extended attribute value, and the largest list of extended
+ * attribute names, that we will ask a server for.  The reply is copied into
+ * kernel memory, so there has to be a limit.  These are the limits that Linux
+ * applies to every file system, so a server written for Linux cannot count on
+ * more.  They are also as much as our own file systems usually hold: all of a
+ * file's attributes share 64 KiB on UFS2 with its default block size, and on
+ * ZFS when they are stored as system attributes.
+ */
+#define	FUSE_XATTR_SIZE_MAX	65536
+#define	FUSE_XATTR_LIST_MAX	65536
+
 extern counter_u64_t fuse_lookup_cache_hits;
 extern counter_u64_t fuse_lookup_cache_misses;
 

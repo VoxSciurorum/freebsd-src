@@ -237,7 +237,6 @@ struct fuse_data {
 #define FSESS_INTR                0x20000 /* interruptible mounts */
 #define FSESS_WARN_SHORT_WRITE    0x40000 /* Short write without direct_io */
 #define FSESS_WARN_WROTE_LONG     0x80000 /* Wrote more data than provided */
-#define FSESS_WARN_LSEXTATTR_LONG 0x100000 /* Returned too many extattrs */
 #define FSESS_WARN_CACHE_INCOHERENT 0x200000	/* Read cache incoherent */
 #define FSESS_WARN_WB_CACHE_INCOHERENT 0x400000	/* WB cache incoherent */
 #define	FSESS_WARN_ILLEGAL_INODE  0x800000 /* Illegal inode for new file */

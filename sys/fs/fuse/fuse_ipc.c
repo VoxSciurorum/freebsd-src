@@ -727,8 +727,12 @@ fuse_body_audit(struct fuse_ticket *ftick, size_t blen)
 {
 	int err = 0;
 	enum fuse_opcode opcode;
+	void *indata;
+	uint32_t size;
 
 	opcode = fticket_opcode(ftick);
+	/* The request that is being answered, after its header */
+	indata = (char *)ftick->tk_ms_fiov.base + sizeof(struct fuse_in_header);
 
 	switch (opcode) {
 	case FUSE_BMAP:
@@ -817,10 +821,20 @@ fuse_body_audit(struct fuse_ticket *ftick, size_t blen)
 	case FUSE_GETXATTR:
 	case FUSE_LISTXATTR:
 		/*
-		 * These can have varying response lengths, and 0 length
-		 * isn't necessarily invalid.
+		 * These two have the same request and reply formats.  A
+		 * request with a size of zero asks how much space is needed,
+		 * and the reply is a struct.  Any other asks for the data
+		 * itself, which may be shorter than the space offered, or
+		 * empty, but not longer.  The reply is copied into kernel
+		 * memory, so this is also what bounds the allocation.
 		 */
-		err = 0;
+		size = ((struct fuse_getxattr_in *)indata)->size;
+		if (size == 0) {
+			err = (blen == sizeof(struct fuse_getxattr_out)) ?
+			    0 : EINVAL;
+		} else {
+			err = (blen <= size) ? 0 : EINVAL;
+		}
 		break;
 
 	case FUSE_REMOVEXATTR:
@@ -891,7 +905,10 @@ fuse_body_audit(struct fuse_ticket *ftick, size_t blen)
 		break;
 
 	case FUSE_IOCTL:
-		err = (blen >= sizeof(struct fuse_ioctl_out)) ? 0 : EINVAL;
+		/* The data, if any, must fit in the space that was offered */
+		size = ((struct fuse_ioctl_in *)indata)->out_size;
+		err = (blen >= sizeof(struct fuse_ioctl_out) &&
+		    blen - sizeof(struct fuse_ioctl_out) <= size) ? 0 : EINVAL;
 		break;
 
 	case FUSE_FALLOCATE:

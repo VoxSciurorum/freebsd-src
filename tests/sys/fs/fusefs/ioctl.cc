@@ -84,6 +84,9 @@ void expect_ioctl_rw(uint64_t ino)
 		if ((cmd & IOC_OUT) != 0) {
 			memcpy(out_buf, OUTPUT_DATA, sizeof(OUTPUT_DATA));
 			out.header.len += sizeof(OUTPUT_DATA);
+			/* The kernel refuses more than it asked for */
+			if (in.body.ioctl.out_size < sizeof(OUTPUT_DATA))
+				out.expected_errno = EINVAL;
 		}
 
 out:
@@ -137,7 +140,8 @@ TEST_F(Ioctl, ior)
 
 /*
  * For _IOR() and _IOWR(), if the server attempts to write more bytes
- * than IOCPARM_LEN(req), the kernel should fail the syscall with EIO.
+ * than IOCPARM_LEN(req), the kernel should refuse the server's reply with
+ * EINVAL and fail the syscall with EIO.
  */
 TEST_F(Ioctl, ior_overflow)
 {
