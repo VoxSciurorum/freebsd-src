@@ -362,6 +362,9 @@ class MockFS {
 	/* Tell the daemon to shut down ASAP */
 	bool m_quit;
 
+	/* The file descriptor of this session's /dev/fuse */
+	int fuse_fd() const { return (m_fuse_fd); }
+
 	/* Tell the daemon that the server might forcibly unmount us */
 	bool m_expect_unmount;
 

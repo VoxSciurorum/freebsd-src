@@ -404,6 +404,19 @@ fuse_vfsop_mount(struct mount *mp)
 		FUSE_UNLOCK();
 		goto out;
 	}
+	if (data->mp != NULL) {
+		/*
+		 * A session serves one mount.  data->mp, and everything
+		 * reached through it, would belong to whichever mount came
+		 * last, and unmounting either would kill the session for
+		 * both.
+		 */
+		err = EXTERROR(EBUSY, "This FUSE session is already mounted");
+		SDT_PROBE4(fusefs, , vfsops, mount_err,
+			"device is already mounted", data, mp, err);
+		FUSE_UNLOCK();
+		goto out;
+	}
 	/* Sanity + permission checks */
 	if (!data->daemoncred)
 		panic("fuse daemon found, but identity unknown");

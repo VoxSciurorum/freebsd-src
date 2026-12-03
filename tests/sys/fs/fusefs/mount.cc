@@ -33,7 +33,9 @@ extern "C" {
 #include <sys/mount.h>
 #include <sys/uio.h>
 
+#include <fcntl.h>
 #include <mntopts.h>	// for build_iovec
+#include <unistd.h>
 }
 
 #include "mockfs.hh"
@@ -67,6 +69,39 @@ class Subtype: public Mount {
 		m_subtype = "myfs";
 		Mount::SetUp();
 	}
+};
+
+/*
+ * Tests for the "fd" mount option.  The fixture's own mount is just there so
+ * that FuseTest's prerequisite checks run; these tests mount on a second
+ * mountpoint, and every mount attempt is expected to fail.
+ */
+class BadFd: public Mount {
+public:
+/* Try a fresh mount with the given "fd" option; return errno, or 0 */
+int mount_with_fd(int fd)
+{
+	struct iovec *iov = NULL;
+	int iovlen = 0;
+	char fdstr[15];
+	int r;
+
+	if (mkdir("mountpoint2", 0755) && errno != EEXIST)
+		return (errno);
+	snprintf(fdstr, sizeof(fdstr), "%d", fd);
+	build_iovec(&iov, &iovlen, "fstype", __DECONST(void *, "fusefs"), -1);
+	build_iovec(&iov, &iovlen, "fspath",
+		    __DECONST(void *, "mountpoint2"), -1);
+	build_iovec(&iov, &iovlen, "from", __DECONST(void *, "/dev/fuse"), -1);
+	build_iovec(&iov, &iovlen, "fd", fdstr, -1);
+	r = nmount(iov, iovlen, 0);
+	free_iovec(&iov, &iovlen);
+	if (r == 0) {
+		unmount("mountpoint2", MNT_FORCE);
+		return (0);
+	}
+	return (errno);
+}
 };
 
 class UpdateOk: public Mount, public WithParamInterface<const char*> {};
@@ -198,3 +233,9 @@ INSTANTIATE_TEST_SUITE_P(Mount, UpdateOk,
 INSTANTIATE_TEST_SUITE_P(Mount, UpdateErr,
 		::testing::Values( "MNT_USER")
 );
+
+/* A session that is already mounted can't be mounted a second time */
+TEST_F(BadFd, already_mounted)
+{
+	EXPECT_EQ(EBUSY, mount_with_fd(m_mock->fuse_fd()));
+}
