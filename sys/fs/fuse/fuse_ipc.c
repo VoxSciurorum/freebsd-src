@@ -95,8 +95,6 @@ SDT_PROVIDER_DECLARE(fusefs);
  */
 SDT_PROBE_DEFINE2(fusefs, , ipc, trace, "int", "char*");
 
-static void fdisp_make_pid(struct fuse_dispatcher *fdip, enum fuse_opcode op,
-    struct fuse_data *data, uint64_t nid, pid_t pid, struct ucred *cred);
 static void fuse_interrupt_send(struct fuse_ticket *otick, int err);
 static struct fuse_ticket *fticket_alloc(struct fuse_data *data);
 static void fticket_refresh(struct fuse_ticket *ftick);
@@ -163,7 +161,7 @@ fuse_interrupt_callback(struct fuse_ticket *tick, struct uio *uio)
 	otick->irq_unique = 0;
 
 	if (tick->tk_aw_ohead.error == ENOSYS) {
-		fsess_set_notimpl(data->mp, FUSE_INTERRUPT);
+		fdata_set_notimpl(data, FUSE_INTERRUPT);
 		return 0;
 	} else if (tick->tk_aw_ohead.error == EAGAIN) {
 		/* 
@@ -248,7 +246,7 @@ fuse_interrupt_send(struct fuse_ticket *otick, int err)
 		 * If the fuse daemon doesn't support interrupts, then there's
 		 * nothing more that we can do
 		 */
-		if (fsess_not_impl(data->mp, FUSE_INTERRUPT))
+		if (fdata_not_impl(data, FUSE_INTERRUPT))
 			return;
 
 		/* 
@@ -437,7 +435,7 @@ fticket_wait_answer(struct fuse_ticket *ftick)
 	struct fuse_data *data = ftick->tk_data;
 	bool interrupted = false;
 
-	if (fsess_maybe_impl(ftick->tk_data->mp, FUSE_INTERRUPT) &&
+	if (!fdata_not_impl(data, FUSE_INTERRUPT) &&
 	    data->dataflags & FSESS_INTR) {
 		SIGEMPTYSET(blockedset);
 	} else {
@@ -975,8 +973,11 @@ fdisp_refresh_pid(struct fuse_dispatcher *fdip, enum fuse_opcode op,
 		cred);
 }
 
-/* Initialize a dispatcher from a pid and node id */
-static void
+/*
+ * Initialize a dispatcher from a session, a pid and a node id.  Unlike
+ * fdisp_make, this does not need the session to be mounted.
+ */
+void
 fdisp_make_pid(struct fuse_dispatcher *fdip, enum fuse_opcode op,
     struct fuse_data *data, uint64_t nid, pid_t pid, struct ucred *cred)
 {

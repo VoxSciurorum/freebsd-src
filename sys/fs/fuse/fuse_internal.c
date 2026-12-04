@@ -370,7 +370,7 @@ int
 fuse_internal_fsync_callback(struct fuse_ticket *tick, struct uio *uio)
 {
 	if (tick->tk_aw_ohead.error == ENOSYS) {
-		fsess_set_notimpl(tick->tk_data->mp, fticket_opcode(tick));
+		fdata_set_notimpl(tick->tk_data, fticket_opcode(tick));
 	}
 	return 0;
 }
@@ -871,10 +871,43 @@ fuse_internal_newentry(struct vnode *dvp,
 
 /* entity destruction */
 
+/* Send FUSE_FORGET to a session, which need not be mounted */
+static void
+fuse_internal_forget_send_data(struct fuse_data *data, struct thread *td,
+    struct ucred *cred, uint64_t nodeid, uint64_t nlookup)
+{
+	struct fuse_dispatcher fdi;
+	struct fuse_forget_in *ffi;
+
+	/*
+         * KASSERT(nlookup > 0, ("zero-times forget for vp #%llu",
+         *         (long long unsigned) nodeid));
+         */
+
+	if (cred == NULL)
+		cred = td->td_ucred;
+
+	fdisp_init(&fdi, sizeof(*ffi));
+	fdisp_make_pid(&fdi, FUSE_FORGET, data, nodeid, td->td_proc->p_pid,
+	    cred);
+
+	ffi = fdi.indata;
+	ffi->nlookup = nlookup;
+
+	/* This does nothing if the session is dead */
+	fuse_insert_message(fdi.tick, false);
+	fdisp_destroy(&fdi);
+}
+
+/*
+ * The handler of a reply runs in the server's write to the device.  That can
+ * be after the file system has been unmounted, when the session has no mount.
+ * So use the session.
+ */
 int
 fuse_internal_forget_callback(struct fuse_ticket *ftick, struct uio *uio)
 {
-	fuse_internal_forget_send(ftick->tk_data->mp, curthread, NULL,
+	fuse_internal_forget_send_data(ftick->tk_data, curthread, NULL,
 	    ((struct fuse_in_header *)ftick->tk_ms_fiov.base)->nodeid, 1);
 
 	return 0;
@@ -887,23 +920,10 @@ fuse_internal_forget_send(struct mount *mp,
     uint64_t nodeid,
     uint64_t nlookup)
 {
-
-	struct fuse_dispatcher fdi;
-	struct fuse_forget_in *ffi;
-
-	/*
-         * KASSERT(nlookup > 0, ("zero-times forget for vp #%llu",
-         *         (long long unsigned) nodeid));
-         */
-
-	fdisp_init(&fdi, sizeof(*ffi));
-	fdisp_make(&fdi, FUSE_FORGET, mp, nodeid, td, cred);
-
-	ffi = fdi.indata;
-	ffi->nlookup = nlookup;
-
-	fuse_insert_message(fdi.tick, false);
-	fdisp_destroy(&fdi);
+	if (td == NULL)
+		td = curthread;
+	fuse_internal_forget_send_data(fuse_get_mpdata(mp), td, cred, nodeid,
+	    nlookup);
 }
 
 /* Fetch the vnode's attributes from the daemon*/
@@ -1067,15 +1087,15 @@ fuse_internal_init_callback(struct fuse_ticket *tick, struct uio *uio)
 		data->max_readahead_blocks = fiio->max_readahead / maxbcachebuf;
 
 	if (!fuse_libabi_geq(data, 7, 7))
-		fsess_set_notimpl(data->mp, FUSE_INTERRUPT);
+		fdata_set_notimpl(data, FUSE_INTERRUPT);
 
 	if (!fuse_libabi_geq(data, 7, 8)) {
-		fsess_set_notimpl(data->mp, FUSE_BMAP);
-		fsess_set_notimpl(data->mp, FUSE_DESTROY);
+		fdata_set_notimpl(data, FUSE_BMAP);
+		fdata_set_notimpl(data, FUSE_DESTROY);
 	}
 
 	if (!fuse_libabi_geq(data, 7, 19)) {
-		fsess_set_notimpl(data->mp, FUSE_FALLOCATE);
+		fdata_set_notimpl(data, FUSE_FALLOCATE);
 	}
 
 	if (fuse_libabi_geq(data, 7, 23) && fiio->time_gran >= 1 &&
@@ -1092,10 +1112,10 @@ fuse_internal_init_callback(struct fuse_ticket *tick, struct uio *uio)
 		data->cache_mode = FUSE_CACHE_WT;
 
 	if (!fuse_libabi_geq(data, 7, 24))
-		fsess_set_notimpl(data->mp, FUSE_LSEEK);
+		fdata_set_notimpl(data, FUSE_LSEEK);
 
 	if (!fuse_libabi_geq(data, 7, 28))
-		fsess_set_notimpl(data->mp, FUSE_COPY_FILE_RANGE);
+		fdata_set_notimpl(data, FUSE_COPY_FILE_RANGE);
 
 	if (fuse_libabi_geq(data, 7, 33) && (fiio->flags & FUSE_SETXATTR_EXT))
 		data->dataflags |= FSESS_SETXATTR_EXT;

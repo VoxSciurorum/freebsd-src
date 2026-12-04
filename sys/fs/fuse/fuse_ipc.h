@@ -302,6 +302,22 @@ fsess_set_notimpl(struct mount *mp, int opcode)
 	data->notimpl |= (1ULL << opcode);
 }
 
+/*
+ * The same, given the session.  For the handler of a reply, which can run
+ * after the file system has been unmounted, when the session has no mount.
+ */
+static inline bool
+fdata_not_impl(struct fuse_data *data, int opcode)
+{
+	return ((data->notimpl & (1ULL << opcode)) != 0);
+}
+
+static inline void
+fdata_set_notimpl(struct fuse_data *data, int opcode)
+{
+	data->notimpl |= (1ULL << opcode);
+}
+
 static inline bool
 fsess_opt_datacache(struct mount *mp)
 {
@@ -451,6 +467,9 @@ fdisp_destroy(struct fuse_dispatcher *fdisp)
 
 void fdisp_make(struct fuse_dispatcher *fdip, enum fuse_opcode op,
     struct mount *mp, uint64_t nid, struct thread *td, struct ucred *cred);
+
+void fdisp_make_pid(struct fuse_dispatcher *fdip, enum fuse_opcode op,
+    struct fuse_data *data, uint64_t nid, pid_t pid, struct ucred *cred);
 
 void fdisp_make_vp(struct fuse_dispatcher *fdip, enum fuse_opcode op,
     struct vnode *vp, struct thread *td, struct ucred *cred);
