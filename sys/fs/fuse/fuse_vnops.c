@@ -2136,7 +2136,7 @@ fuse_vnop_readdir(struct vop_readdir_args *ap)
 			*ap->a_cookies = NULL;
 		}
 	}
-	if (err == 0 && tresid == uio->uio_resid)
+	if (err == 0 && tresid == uio->uio_resid && ap->a_eofflag != NULL)
 		*ap->a_eofflag = 1;
 
 	return err;
