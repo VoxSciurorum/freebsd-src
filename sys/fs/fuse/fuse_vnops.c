@@ -2179,7 +2179,7 @@ fuse_vnop_readlink(struct vop_readlink_args *ap)
 		err = EXTERROR(EIO, exterr);
 		goto out;
 	}
-	if (((char *)fdi.answ)[0] == '/' &&
+	if (fdi.iosize > 0 && ((char *)fdi.answ)[0] == '/' &&
 	    fuse_get_mpdata(vnode_mount(vp))->dataflags & FSESS_PUSH_SYMLINKS_IN) {
 		char *mpth = vnode_mount(vp)->mnt_stat.f_mntonname;
 
