@@ -976,13 +976,21 @@ fuse_internal_getattr(struct vnode *vp, struct vattr *vap, struct ucred *cred,
 	return fuse_internal_do_getattr(vp, vap, cred, td);
 }
 
+/*
+ * Mark a vnode whose file is gone from the server, so that it is recycled
+ * when it becomes inactive.  The vnode lock may be shared: this is reached
+ * from a failed FUSE_GETATTR, which read(2) and fstat(2) send with a shared
+ * lock.  The caller must not hold the cached_attr_mtx.
+ */
 void
 fuse_internal_vnode_disappear(struct vnode *vp)
 {
 	struct fuse_vnode_data *fvdat = VTOFUD(vp);
 
-	ASSERT_VOP_ELOCKED(vp, "fuse_internal_vnode_disappear");
+	ASSERT_VOP_LOCKED(vp, "fuse_internal_vnode_disappear");
+	CACHED_ATTR_LOCK(vp);
 	fvdat->flag |= FN_REVOKED;
+	CACHED_ATTR_UNLOCK(vp);
 	cache_purge(vp);
 }
 
@@ -1161,6 +1169,7 @@ int fuse_internal_setattr(struct vnode *vp, struct vattr *vap,
 	struct fuse_data *data;
 	int err = 0;
 	bool sizechanged = false;
+	bool stale = false;
 	__enum_uint8(vtype) vtyp;
 
 	ASSERT_VOP_LOCKED(vp, __func__);
@@ -1266,7 +1275,7 @@ int fuse_internal_setattr(struct vnode *vp, struct vattr *vap,
 			 * existed in the recent past.  If the user tries
 			 * again, it will work.
 	                 */
-			fuse_internal_vnode_disappear(vp);
+			stale = true;
 			err = ENOENT;
 		}
 	}
@@ -1281,6 +1290,9 @@ int fuse_internal_setattr(struct vnode *vp, struct vattr *vap,
 		getnanouptime(&fvdat->last_local_modify);
 	}
 	CACHED_ATTR_UNLOCK(vp);
+	/* This takes the attribute lock itself */
+	if (stale)
+		fuse_internal_vnode_disappear(vp);
 
 out:
 	fdisp_destroy(&fdi);
