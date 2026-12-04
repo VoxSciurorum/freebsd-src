@@ -462,7 +462,11 @@ fuse_device_write(struct cdev *dev, struct uio *uio, int ioflag)
 	if ((err = uiomove(&ohead, sizeof(struct fuse_out_header), uio)) != 0)
 		return (err);
 
-	if (data->linux_errnos != 0 && ohead.error != 0) {
+	/*
+	 * A message with a unique value of zero is a notification.  Its error
+	 * field holds the notification code, which is not an errno.
+	 */
+	if (data->linux_errnos != 0 && ohead.unique != 0 && ohead.error != 0) {
 		err = -ohead.error;
 		if (err < 0 || err >= nitems(linux_to_bsd_errtbl))
 			return (EXTERROR(EINVAL, "Unknown Linux errno", err));
