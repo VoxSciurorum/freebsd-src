@@ -809,13 +809,17 @@ fuse_vnop_bmap(struct vop_bmap_args *ap)
 		 * runp, even if the cache is expired.  runp is only advisory,
 		 * and the risk of getting it wrong is not worth the cost of
 		 * another upcall.
+		 *
+		 * If the size is not cached, report no run.  We must not ask
+		 * the server for it.  cluster_read calls us while it holds a
+		 * buffer of this file, and a FUSE_GETATTR reply that shows
+		 * the file has grown would make fuse_vnode_setsize invalidate
+		 * the file's buffers, that one included.
 		 */
 		CACHED_ATTR_LOCK(vp);
 		fsize = fvdat->cached_attrs.va_size;
 		CACHED_ATTR_UNLOCK(vp);
-		if (fsize == VNOVAL)
-			error = fuse_vnode_size(vp, &fsize, td->td_ucred, td);
-		if (error == 0)
+		if (fsize != VNOVAL)
 			*runp = MIN(MAX(0, fsize / (off_t)biosize - lbn - 1),
 				    maxrun);
 		else
