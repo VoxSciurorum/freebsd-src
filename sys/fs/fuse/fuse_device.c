@@ -145,6 +145,7 @@ fdata_dtor(void *arg)
 {
 	struct fuse_data *fdata;
 	struct fuse_ticket *tick;
+	struct mount *mp = NULL;
 
 	fdata = arg;
 	if (fdata == NULL)
@@ -174,12 +175,18 @@ fdata_dtor(void *arg)
 		fuse_ticket_drop(tick);
 	}
 	fuse_lck_mtx_unlock(fdata->ms_mtx);
+	/*
+	 * An unmount clears fdata->mp with the lock held, before the mount is
+	 * freed.  So take our reference with the lock held too.
+	 */
+	if (fdata->mp != NULL && fdata->dataflags & FSESS_AUTO_UNMOUNT) {
+		mp = fdata->mp;
+		vfs_ref(mp);
+	}
 	FUSE_UNLOCK();
 
-	if (fdata->mp && fdata->dataflags & FSESS_AUTO_UNMOUNT) {
-		vfs_ref(fdata->mp);
-		dounmount(fdata->mp, MNT_FORCE, curthread);
-	}
+	if (mp != NULL)
+		dounmount(mp, MNT_FORCE, curthread);
 
 	fdata_trydestroy(fdata);
 }
@@ -558,15 +565,23 @@ fuse_device_write(struct cdev *dev, struct uio *uio, int ioflag)
 	} else if (ohead.unique == 0){
 		/* unique == 0 means asynchronous notification */
 		SDT_PROBE1(fusefs, , device, fuse_device_write_notify, &ohead);
-		if (data->mp == NULL) {
+		/*
+		 * An unmount clears data->mp with the lock held, before the
+		 * mount is freed.  So take our reference with the lock held
+		 * too.
+		 */
+		FUSE_LOCK();
+		mp = data->mp;
+		if (mp != NULL)
+			vfs_ref(mp);
+		FUSE_UNLOCK();
+		if (mp == NULL) {
 			SDT_PROBE2(fusefs, , device, trace, 1,
 				"asynchronous notification before mount"
 				" or after unmount");
 			return (EXTERROR(ENODEV,
 				"This FUSE session is not mounted"));
 		}
-		mp = data->mp;
-		vfs_ref(mp);
 		err = vfs_busy(mp, 0);
 		vfs_rel(mp);
 		if (err)
