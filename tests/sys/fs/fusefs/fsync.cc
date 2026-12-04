@@ -283,3 +283,40 @@ TEST_F(Fsync, two_handles)
 	leak(fd1);
 	leak(fd2);
 }
+
+/*
+ * If the file has two handles and the server fails to sync the first, the
+ * kernel still syncs the second, and fsync returns the error.
+ */
+TEST_F(Fsync, two_handles_eio)
+{
+	const char FULLPATH[] = "mountpoint/some_file.txt";
+	const char RELPATH[] = "some_file.txt";
+	const char *CONTENTS = "abcdefgh";
+	ssize_t bufsize = strlen(CONTENTS);
+	uint64_t ino = 42;
+	int fd1, fd2;
+
+	expect_lookup(RELPATH, ino, 2);
+	expect_open(ino, 0, 2);
+	expect_write(ino, bufsize, CONTENTS);
+	EXPECT_CALL(*m_mock, process(
+		ResultOf([=](auto in) {
+			return (in.header.opcode == FUSE_FSYNC &&
+				in.header.nodeid == ino);
+		}, Eq(true)),
+		_)
+	).WillOnce(Invoke(ReturnErrno(EIO)))
+	.WillOnce(Invoke(ReturnErrno(0)));
+
+	fd1 = open(FULLPATH, O_WRONLY);
+	ASSERT_LE(0, fd1) << strerror(errno);
+	fd2 = open(FULLPATH, O_RDONLY);
+	ASSERT_LE(0, fd2) << strerror(errno);
+	ASSERT_EQ(bufsize, write(fd1, CONTENTS, bufsize)) << strerror(errno);
+	ASSERT_EQ(-1, fsync(fd1));
+	ASSERT_EQ(EIO, errno);
+
+	leak(fd1);
+	leak(fd2);
+}

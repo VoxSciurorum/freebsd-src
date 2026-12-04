@@ -387,7 +387,7 @@ fuse_internal_fsync(struct vnode *vp,
 	struct fuse_vnode_data *fvdat = VTOFUD(vp);
 	struct mount *mp = vnode_mount(vp);
 	int op = FUSE_FSYNC;
-	int err = 0;
+	int err = 0, first_err = 0;
 
 	if (fsess_not_impl(vnode_mount(vp),
 	    (vnode_vtype(vp) == VDIR ? FUSE_FSYNCDIR : FUSE_FSYNC))) {
@@ -402,7 +402,8 @@ fuse_internal_fsync(struct vnode *vp,
 	fdisp_init(&fdi, sizeof(*ffsi));
 	/*
 	 * fsync every open file handle for this file, because we can't be sure
-	 * which file handle the caller is really referring to.
+	 * which file handle the caller is really referring to.  If one fails
+	 * go on to the rest, and return the first error.
 	 */
 	LIST_FOREACH(fufh, &fvdat->handles, next) {
 		fdi.iosize = sizeof(*ffsi);
@@ -427,13 +428,14 @@ fuse_internal_fsync(struct vnode *vp,
 		if (err == ENOSYS) {
 			/* ENOSYS means "success, and don't call again" */
 			fsess_set_notimpl(mp, op);
-			err = 0;
 			break;
 		}
+		if (err != 0 && first_err == 0)
+			first_err = err;
 	}
 	fdisp_destroy(&fdi);
 
-	return err;
+	return first_err;
 }
 
 /* Asynchronous invalidation */
