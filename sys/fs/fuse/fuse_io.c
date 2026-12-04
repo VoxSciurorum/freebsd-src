@@ -684,8 +684,8 @@ again:
 	                 * if its actually written out.)
 	                 */
 			SDT_PROBE2(fusefs, , io, write_biobackend_issue, 0, bp);
-			bwrite(bp);
-			if (bp->b_error == EINTR) {
+			/* bwrite releases bp, so use its return value */
+			if (bwrite(bp) == EINTR) {
 				err = EINTR;
 				break;
 			}
