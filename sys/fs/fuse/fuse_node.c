@@ -443,6 +443,7 @@ fuse_vnode_setsize(struct vnode *vp, off_t newsize, bool from_server)
 	struct vattr *attrs;
 	off_t oldsize;
 	size_t iosize;
+	bool grown;
 	int err = 0;
 
 	ASSERT_VOP_LOCKED(vp, __func__);
@@ -454,26 +455,61 @@ fuse_vnode_setsize(struct vnode *vp, off_t newsize, bool from_server)
 	if ((attrs = VTOVA(vp)) != NULL)
 		attrs->va_size = newsize;
 
-	if (from_server && newsize > oldsize && oldsize != VNOVAL) {
-		/*
-		 * The FUSE server changed the file size behind our back.  We
-		 * should invalidate the entire cache.
-		 */
-		daddr_t end_lbn;
-
-		end_lbn = howmany(newsize, iosize);
-		v_inval_buf_range(vp, 0, end_lbn, iosize);
-	}
+	/*
+	 * If the FUSE server changed the file size behind our back we should
+	 * invalidate the entire cache.
+	 */
+	grown = from_server && newsize > oldsize && oldsize != VNOVAL;
 
 	if (VOP_ISLOCKED(vp) == LK_EXCLUSIVE) {
+		if (grown) {
+			v_inval_buf_range(vp, 0, howmany(newsize, iosize),
+			    iosize);
+		}
 		err = fuse_vnode_setsize_immediate(vp, newsize < oldsize);
 	} else {
+		/*
+		 * Without an exclusive vnode lock the caller holds the
+		 * cached_attr_mtx.  Invalidating buffers can sleep, so leave
+		 * that for the caller to do once it has dropped the mutex.
+		 */
+		if (grown)
+			fvdat->flag |= FN_INVAL_PENDING;
 		/* Without an exclusive vnode lock, we must defer the operation */
 		fvdat->flag |= FN_DELAYED_TRUNCATE;
 		vn_delayed_setsize(vp);
 	}
 
 	return err;
+}
+
+/*
+ * Discard the cached data of a file that fuse_vnode_setsize found had grown
+ * on the server while the caller held the cached_attr_mtx.  Call with the
+ * vnode locked and the mutex not held, because this can sleep.
+ */
+void
+fuse_vnode_inval_grown(struct vnode *vp)
+{
+	struct fuse_vnode_data *fvdat = VTOFUD(vp);
+	size_t iosize;
+	off_t size;
+
+	ASSERT_VOP_LOCKED(vp, __func__);
+
+	CACHED_ATTR_LOCK(vp);
+	if ((fvdat->flag & FN_INVAL_PENDING) == 0) {
+		CACHED_ATTR_UNLOCK(vp);
+		return;
+	}
+	fvdat->flag &= ~FN_INVAL_PENDING;
+	size = fvdat->cached_attrs.va_size;
+	CACHED_ATTR_UNLOCK(vp);
+
+	if (size == VNOVAL)
+		return;
+	iosize = fuse_iosize(vp);
+	v_inval_buf_range(vp, 0, howmany(size, iosize), iosize);
 }
 
 /*
