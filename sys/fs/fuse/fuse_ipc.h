@@ -198,7 +198,7 @@ struct fuse_data {
 	 * Also, serves as a wakeup channel to prevent any operations from
 	 * being created before INIT completes.
 	 */
-	u_long				ticketer;
+	uint64_t			ticketer;
 
 	uint32_t			fuse_libabi_major;
 	uint32_t			fuse_libabi_minor;

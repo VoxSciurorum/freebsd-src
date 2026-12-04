@@ -397,10 +397,14 @@ fticket_reset(struct fuse_ticket *ftick)
 	ftick->tk_aw_errno = 0;
 	ftick->tk_flag = 0;
 
-	/* May be truncated to 32 bits on LP32 arches */
-	ftick->tk_unique = atomic_fetchadd_long(&data->ticketer, 1);
+	/*
+	 * The counter is 64 bits wide on every architecture so that it does
+	 * not wrap and give a new request the unique value of an old one that
+	 * is still waiting for its answer.
+	 */
+	ftick->tk_unique = atomic_fetchadd_64(&data->ticketer, 1);
 	if (ftick->tk_unique == 0)
-		ftick->tk_unique = atomic_fetchadd_long(&data->ticketer, 1);
+		ftick->tk_unique = atomic_fetchadd_64(&data->ticketer, 1);
 }
 
 static int
