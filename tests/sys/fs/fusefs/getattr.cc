@@ -31,7 +31,9 @@
 extern "C" {
 #include <sys/param.h>
 
+#include <fcntl.h>
 #include <semaphore.h>
+#include <unistd.h>
 }
 
 #include "mockfs.hh"
@@ -56,6 +58,15 @@ void expect_lookup(const char *relpath, uint64_t ino, mode_t mode,
 		out.body.entry.attr.size = size;
 		out.body.entry.entry_valid = UINT64_MAX;
 	})));
+}
+};
+
+/* With async reads, fstat(2) locks the vnode shared */
+class GetattrAsyncRead: public Getattr {
+public:
+virtual void SetUp() {
+	m_init_flags = FUSE_ASYNC_READ;
+	Getattr::SetUp();
 }
 };
 
@@ -190,6 +201,47 @@ TEST_F(Getattr, enoent)
 
 	EXPECT_NE(0, stat(FULLPATH, &sb));
 	EXPECT_EQ(ENOENT, errno);
+
+	sem_wait(&sem);
+	sem_destroy(&sem);
+}
+
+/*
+ * FUSE_GETATTR fails with ENOENT while the vnode is only locked shared.  The
+ * vnode must still be marked as gone, and recycled when the file is closed.
+ */
+TEST_F(GetattrAsyncRead, enoent_fstat)
+{
+	const char FULLPATH[] = "mountpoint/some_file.txt";
+	const char RELPATH[] = "some_file.txt";
+	struct stat sb;
+	const uint64_t ino = 42;
+	sem_t sem;
+	int fd;
+
+	ASSERT_EQ(0, sem_init(&sem, 0, 0)) << strerror(errno);
+
+	/* The attributes are valid for long enough to open the file */
+	expect_lookup(RELPATH, ino, S_IFREG | 0644, 0, 1, 0, NAP_NS / 2);
+	expect_open(ino, 0, 1);
+	EXPECT_CALL(*m_mock, process(
+		ResultOf([](auto in) {
+			return (in.header.opcode == FUSE_GETATTR &&
+				in.header.nodeid == ino);
+		}, Eq(true)),
+		_)
+	).WillOnce(Invoke(ReturnErrno(ENOENT)));
+	expect_flush(ino, 1, ReturnErrno(0));
+	expect_release(ino, FH);
+	expect_forget(ino, 1, &sem);
+
+	fd = open(FULLPATH, O_RDONLY);
+	ASSERT_LE(0, fd) << strerror(errno);
+	nap();
+	/* The attribute cache has expired, so this asks the server */
+	EXPECT_NE(0, fstat(fd, &sb));
+	EXPECT_EQ(ENOENT, errno);
+	close(fd);
 
 	sem_wait(&sem);
 	sem_destroy(&sem);
