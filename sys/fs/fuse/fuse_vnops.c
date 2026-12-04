@@ -3037,7 +3037,14 @@ fuse_xattrlist_convert(struct fuse_data *data, char *prefix, const char *list,
 			return (EXTERROR(EIO,
 				"The FUSE server returned a malformed list"));
 		}
-		if (bcmp(&list[pos], prefix, prefix_len) == 0 &&
+		/*
+		 * Don't compare a name too short to hold the prefix and the
+		 * separator.  It may be the last one, and the comparison
+		 * does not stop at the end of the name.
+		 */
+		if (dist_to_next > prefix_len +
+		    (int)sizeof(extattr_namespace_separator) &&
+		    bcmp(&list[pos], prefix, prefix_len) == 0 &&
 		    list[pos + prefix_len] == extattr_namespace_separator) {
 			len = dist_to_next -
 			    (prefix_len + sizeof(extattr_namespace_separator)) - 1;
