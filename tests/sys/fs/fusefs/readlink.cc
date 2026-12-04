@@ -137,6 +137,27 @@ TEST_F(Readlink, ok)
 	EXPECT_STREQ(dst, buf);
 }
 
+/*
+ * The server returns an empty link target.  The kernel must not look for a
+ * leading '/' in it.  The byte it would find is left over from an earlier
+ * reply, most likely the one to FUSE_LOOKUP, which begins with the inode
+ * number.  So use '/' for the inode number.
+ */
+TEST_F(PushSymlinksIn, readlink_empty)
+{
+	const char FULLPATH[] = "mountpoint/src";
+	const char RELPATH[] = "src";
+	const uint64_t ino = '/';
+	char buf[MAXPATHLEN];
+
+	expect_lookup(RELPATH, ino);
+	expect_readlink(ino, ReturnImmediate([=](auto in __unused, auto& out) {
+		out.header.len = sizeof(out.header);
+	}));
+
+	EXPECT_EQ(0, readlink(FULLPATH, buf, sizeof(buf))) << strerror(errno);
+}
+
 TEST_F(PushSymlinksIn, readlink)
 {
 	const char FULLPATH[] = "mountpoint/src";
