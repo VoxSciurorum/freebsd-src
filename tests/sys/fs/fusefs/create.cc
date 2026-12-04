@@ -30,6 +30,7 @@
 
 extern "C" {
 #include <fcntl.h>
+#include <semaphore.h>
 }
 
 #include "mockfs.hh"
@@ -254,6 +255,90 @@ TEST_F(Create, Enosys)
 	fd = open(FULLPATH, O_CREAT | O_EXCL, mode);
 	ASSERT_LE(0, fd) << strerror(errno);
 	leak(fd);
+}
+
+/*
+ * FUSE_CREATE isn't implemented, and the FUSE_OPEN that follows FUSE_MKNOD
+ * fails.  The reply to FUSE_MKNOD counted as a lookup of the new file, so the
+ * kernel must send FUSE_FORGET.
+ */
+TEST_F(Create, enosys_open_fails)
+{
+	const char FULLPATH[] = "mountpoint/some_file.txt";
+	const char RELPATH[] = "some_file.txt";
+	mode_t mode = S_IFREG | 0755;
+	uint64_t ino = 42;
+	sem_t sem;
+
+	ASSERT_EQ(0, sem_init(&sem, 0, 0)) << strerror(errno);
+
+	EXPECT_LOOKUP(FUSE_ROOT_ID, RELPATH)
+		.WillOnce(Invoke(ReturnErrno(ENOENT)));
+	expect_create(RELPATH, mode, ReturnErrno(ENOSYS));
+
+	EXPECT_CALL(*m_mock, process(
+		ResultOf([=](auto in) {
+			return (in.header.opcode == FUSE_MKNOD);
+		}, Eq(true)),
+		_)
+	).WillOnce(Invoke(ReturnImmediate([=](auto in __unused, auto& out) {
+		SET_OUT_HEADER_LEN(out, entry);
+		out.body.entry.attr.mode = mode;
+		out.body.entry.nodeid = ino;
+		out.body.entry.entry_valid = UINT64_MAX;
+		out.body.entry.attr_valid = UINT64_MAX;
+	})));
+
+	EXPECT_CALL(*m_mock, process(
+		ResultOf([=](auto in) {
+			return (in.header.opcode == FUSE_OPEN &&
+				in.header.nodeid == ino);
+		}, Eq(true)),
+		_)
+	).WillOnce(Invoke(ReturnErrno(EIO)));
+	expect_forget(ino, 1, &sem);
+
+	EXPECT_EQ(-1, open(FULLPATH, O_CREAT | O_EXCL, mode));
+	EXPECT_EQ(EIO, errno);
+
+	sem_wait(&sem);
+	sem_destroy(&sem);
+}
+
+/*
+ * The reply to FUSE_CREATE is for the wrong type of file.  The server has
+ * opened the file and counted a lookup of it, so the kernel must send
+ * FUSE_RELEASE and FUSE_FORGET.
+ */
+TEST_F(Create, wrong_type)
+{
+	const char FULLPATH[] = "mountpoint/some_file.txt";
+	const char RELPATH[] = "some_file.txt";
+	mode_t mode = S_IFREG | 0755;
+	uint64_t ino = 42;
+	sem_t sem;
+
+	ASSERT_EQ(0, sem_init(&sem, 0, 0)) << strerror(errno);
+
+	EXPECT_LOOKUP(FUSE_ROOT_ID, RELPATH)
+		.WillOnce(Invoke(ReturnErrno(ENOENT)));
+	expect_create(RELPATH, mode,
+		ReturnImmediate([=](auto in __unused, auto& out) {
+		SET_OUT_HEADER_LEN(out, create);
+		out.body.create.entry.attr.mode = S_IFDIR | 0755;
+		out.body.create.entry.nodeid = ino;
+		out.body.create.entry.entry_valid = UINT64_MAX;
+		out.body.create.entry.attr_valid = UINT64_MAX;
+		out.body.create.open.fh = FH;
+	}));
+	expect_release(ino, FH);
+	expect_forget(ino, 1, &sem);
+
+	EXPECT_EQ(-1, open(FULLPATH, O_CREAT | O_EXCL, mode));
+	EXPECT_EQ(EINVAL, errno);
+
+	sem_wait(&sem);
+	sem_destroy(&sem);
 }
 
 /*
