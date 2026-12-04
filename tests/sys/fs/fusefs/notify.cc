@@ -209,6 +209,45 @@ TEST_P(NotifyLinuxErrnos, inval_entry_nonexistent)
 	EXPECT_EQ(0, (intptr_t)thr0_value);
 }
 
+/* The kernel rejects a notification that is shorter than it should be */
+TEST_P(Notify, inval_entry_short)
+{
+	const static char name[] = "foo";
+	std::unique_ptr<mockfs_buf_out> out(new mockfs_buf_out);
+
+	/* The structure is cut short */
+	out->expected_errno = EINVAL;
+	out->header.unique = 0;
+	out->header.error = FUSE_NOTIFY_INVAL_ENTRY;
+	out->body.inval_entry.parent = FUSE_ROOT_ID;
+	out->body.inval_entry.namelen = strlen(name);
+	out->header.len = sizeof(out->header) +
+		sizeof(out->body.inval_entry) - 1;
+	m_mock->write_response(*out);
+
+	/* The name is shorter than namelen */
+	strlcpy((char*)&out->body.bytes + sizeof(out->body.inval_entry),
+		name, sizeof(out->body.bytes) - sizeof(out->body.inval_entry));
+	out->header.len = sizeof(out->header) +
+		sizeof(out->body.inval_entry) + strlen(name) - 1;
+	m_mock->write_response(*out);
+}
+
+TEST_P(Notify, inval_inode_short)
+{
+	std::unique_ptr<mockfs_buf_out> out(new mockfs_buf_out);
+
+	out->expected_errno = EINVAL;
+	out->header.unique = 0;
+	out->header.error = FUSE_NOTIFY_INVAL_INODE;
+	out->body.inval_inode.ino = FUSE_ROOT_ID;
+	out->body.inval_inode.off = 0;
+	out->body.inval_inode.len = 0;
+	out->header.len = sizeof(out->header) +
+		sizeof(out->body.inval_inode) - 1;
+	m_mock->write_response(*out);
+}
+
 /* Invalidate a cached entry */
 TEST_P(Notify, inval_entry)
 {
