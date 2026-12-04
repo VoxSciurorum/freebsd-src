@@ -323,7 +323,7 @@ fuse_inval_buf_range(struct vnode *vp, off_t filesize, off_t start, off_t end,
 	struct buf *bp;
 	daddr_t left_lbn, end_lbn, right_lbn;
 	off_t new_filesize;
-	int iosize, left_on, right_on, right_blksize;
+	int err, iosize, left_on, right_on, right_blksize;
 
 	iosize = fuse_iosize(vp);
 	left_lbn = start / iosize;
@@ -339,9 +339,9 @@ fuse_inval_buf_range(struct vnode *vp, off_t filesize, off_t start, off_t end,
 			 * byte-granular way to record which parts of the
 			 * buffer are valid.
 			 */
-			bwrite(bp);
-			if (bp->b_error)
-				return (bp->b_error);
+			err = bwrite(bp);
+			if (err != 0)
+				return (err);
 		} else {
 			brelse(bp);
 		}
@@ -360,9 +360,9 @@ fuse_inval_buf_range(struct vnode *vp, off_t filesize, off_t start, off_t end,
 			 * byte-granular way to record which parts of the
 			 * buffer are valid.
 			 */
-			bwrite(bp);
-			if (bp->b_error)
-				return (bp->b_error);
+			err = bwrite(bp);
+			if (err != 0)
+				return (err);
 		} else {
 			brelse(bp);
 		}
