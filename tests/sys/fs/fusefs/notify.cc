@@ -112,6 +112,15 @@ struct inval_entry_args {
 	size_t		namelen;
 };
 
+/* A server that replies with Linux error numbers */
+class NotifyLinuxErrnos: public Notify {
+public:
+virtual void SetUp() {
+	m_linux_errnos = true;
+	Notify::SetUp();
+}
+};
+
 static void* inval_entry(void* arg) {
 	const struct inval_entry_args *iea = (struct inval_entry_args*)arg;
 	ssize_t r;
@@ -176,6 +185,27 @@ TEST_P(Notify, inval_entry_nonexistent)
 		<< strerror(errno);
 	pthread_join(th0, &thr0_value);
 	/* It's not an error for an entry to not be cached */
+	EXPECT_EQ(0, (intptr_t)thr0_value);
+}
+
+/*
+ * The error field of a notification holds the notification code.  It must not
+ * be translated as if it were a Linux error number.
+ */
+TEST_P(NotifyLinuxErrnos, inval_entry_nonexistent)
+{
+	const static char *name = "foo";
+	struct inval_entry_args iea;
+	void *thr0_value;
+	pthread_t th0;
+
+	iea.mock = m_mock;
+	iea.parent = FUSE_ROOT_ID;
+	iea.name = name;
+	iea.namelen = strlen(name);
+	ASSERT_EQ(0, pthread_create(&th0, NULL, inval_entry, &iea))
+		<< strerror(errno);
+	pthread_join(th0, &thr0_value);
 	EXPECT_EQ(0, (intptr_t)thr0_value);
 }
 
@@ -614,3 +644,4 @@ TEST(PreMount, inval_entry_before_mount)
  */
 INSTANTIATE_TEST_SUITE_P(N, Notify, Values(0, FUSE_ASYNC_READ));
 INSTANTIATE_TEST_SUITE_P(N, NotifyWriteback, Values(0, FUSE_ASYNC_READ));
+INSTANTIATE_TEST_SUITE_P(N, NotifyLinuxErrnos, Values(0));
