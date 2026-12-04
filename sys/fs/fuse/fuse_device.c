@@ -610,7 +610,12 @@ fuse_device_write(struct cdev *dev, struct uio *uio, int ioflag)
 			 */
 			err = 0;
 		} else {
-			err = EXTERROR(EINVAL, "FUSE ticket is missing");
+			/*
+			 * Most likely the request's owner gave up waiting
+			 * for this answer.  ENOENT is what a server expects
+			 * for the answer to an interrupted request.
+			 */
+			err = EXTERROR(ENOENT, "FUSE ticket is missing");
 		}
 	}
 
