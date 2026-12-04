@@ -98,6 +98,13 @@
 /* vop_delayed_setsize should truncate the file */
 #define FN_DELAYED_TRUNCATE	0x00004000
 
+/*
+ * The server grew the file and the cached data must be discarded.  Set by
+ * fuse_vnode_setsize when it holds the cached_attr_mtx and so cannot sleep.
+ * Whoever took the mutex calls fuse_vnode_inval_grown after dropping it.
+ */
+#define	FN_INVAL_PENDING	0x00008000
+
 #define CACHED_ATTR_LOCK(vp)				\
 do {							\
 	ASSERT_VOP_LOCKED(vp, __func__);		\
@@ -273,6 +280,7 @@ void fuse_vnode_open(struct vnode *vp, int32_t fuse_open_flags,
 int fuse_vnode_savesize(struct vnode *vp, struct ucred *cred, pid_t pid);
 
 int fuse_vnode_setsize(struct vnode *vp, off_t newsize, bool from_server);
+void fuse_vnode_inval_grown(struct vnode *vp);
 void fuse_vnode_setsize_delayed(struct vnode *vp, off_t newsize);
 int fuse_vnode_setsize_immediate(struct vnode *vp, bool shrink);
 

@@ -946,6 +946,8 @@ fuse_internal_do_getattr(struct vnode *vp, struct vattr *vap,
 		fao->attr_valid_nsec, vap, true);
 
 	CACHED_ATTR_UNLOCK(vp);
+	/* The buffers of a file that grew are invalidated without the mutex */
+	fuse_vnode_inval_grown(vp);
 	if (vtyp != vnode_vtype(vp)) {
 		fuse_internal_vnode_disappear(vp);
 		err = ENOENT;
