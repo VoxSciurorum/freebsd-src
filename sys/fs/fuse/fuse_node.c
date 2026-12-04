@@ -260,13 +260,18 @@ fuse_vnode_alloc(struct mount *mp,
 	lockmgr((*vpp)->v_vnlock, LK_EXCLUSIVE, NULL);
 	fuse_vnode_init(*vpp, fvdat, nodeid, vtyp);
 	err = insmntque(*vpp, mp);
-	ASSERT_VOP_ELOCKED(*vpp, "fuse_vnode_alloc");
 	if (err) {
-		lockmgr((*vpp)->v_vnlock, LK_RELEASE, NULL);
+		/*
+		 * insmntque has detached fvdat from the vnode, and unlocked
+		 * and released the vnode.  Only fvdat is left to dispose of.
+		 */
+		mtx_destroy(&fvdat->cached_attr_mtx);
 		free(fvdat, M_FUSEVN);
+		counter_u64_add(fuse_node_count, -1);
 		*vpp = NULL;
 		return (err);
 	}
+	ASSERT_VOP_ELOCKED(*vpp, "fuse_vnode_alloc");
 	/* Disallow async reads for fifos because UFS does.  I don't know why */
 	if (data->dataflags & FSESS_ASYNC_READ && vtyp != VFIFO)
 		VN_LOCK_ASHARE(*vpp);
@@ -275,8 +280,10 @@ fuse_vnode_alloc(struct mount *mp,
 	err = vfs_hash_insert(*vpp, fuse_vnode_hash(nodeid), LK_EXCLUSIVE,
 	    td, &vp2, fuse_vnode_cmp, &nodeid);
 	if (err) {
-		lockmgr((*vpp)->v_vnlock, LK_RELEASE, NULL);
-		free(fvdat, M_FUSEVN);
+		/*
+		 * vfs_hash_insert has reclaimed the vnode, which freed fvdat,
+		 * and unlocked and released it.
+		 */
 		*vpp = NULL;
 		return (err);
 	}
