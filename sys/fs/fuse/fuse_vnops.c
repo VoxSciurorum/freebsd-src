@@ -2271,8 +2271,9 @@ fuse_vnop_rename(struct vop_rename_args *ap)
 	int err = 0;
 
 	if (fuse_isdeadfs(fdvp)) {
-		return (EXTERROR(ENXIO, "This FUSE session is about "
-		    "to be closed"));
+		err = EXTERROR(ENXIO, "This FUSE session is about "
+		    "to be closed");
+		goto out;
 	}
 	if (fvp->v_mount != tdvp->v_mount ||
 	    (tvp && fvp->v_mount != tvp->v_mount)) {
