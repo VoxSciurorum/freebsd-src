@@ -1118,7 +1118,7 @@ fuse_vnop_create(struct vop_create_args *ap)
 	struct fuse_data *data;
 	struct fuse_create_in *fci;
 	struct fuse_entry_out *feo;
-	struct fuse_open_out *foo;
+	struct fuse_open_out *foo = NULL;
 	struct fuse_dispatcher fdi, fdi2;
 	struct fuse_dispatcher *fdip = &fdi;
 	struct fuse_dispatcher *fdip2 = NULL;
@@ -1128,6 +1128,7 @@ fuse_vnop_create(struct vop_create_args *ap)
 	struct mount *mp = vnode_mount(dvp);
 	data = fuse_get_mpdata(mp);
 	uint64_t parentnid = VTOFUD(dvp)->nid;
+	uint64_t nodeid;
 	mode_t mode = MAKEIMODE(vap->va_type, vap->va_mode);
 	enum fuse_opcode op;
 	int flags;
@@ -1192,11 +1193,13 @@ fuse_vnop_create(struct vop_create_args *ap)
 			goto out;
 	}
 
+	/*
+	 * The server has made the file.  From here on, if we fail we must
+	 * tell it to release what we will not use: the file handle, if there
+	 * is one, and the lookup that the reply stands for.
+	 */
 	feo = fdip->answ;
-
-	if ((err = fuse_internal_checkentry(feo, vap->va_type))) {
-		goto out;
-	}
+	nodeid = feo->nodeid;
 
 	if (op == FUSE_CREATE) {
 		if (fuse_libabi_geq(data, 7, 9))
@@ -1204,7 +1207,13 @@ fuse_vnop_create(struct vop_create_args *ap)
 		else
 			foo = (struct fuse_open_out*)((char*)feo +
 				FUSE_COMPAT_ENTRY_OUT_SIZE);
-	} else {
+	}
+
+	if ((err = fuse_internal_checkentry(feo, vap->va_type))) {
+		goto undo;
+	}
+
+	if (op != FUSE_CREATE) {
 		/* Issue a separate FUSE_OPEN */
 		struct fuse_open_in *foi;
 
@@ -1216,25 +1225,12 @@ fuse_vnop_create(struct vop_create_args *ap)
 		foi->flags = flags;
 		err = fdisp_wait_answ(fdip2);
 		if (err)
-			goto out;
+			goto undo;
 		foo = fdip2->answ;
 	}
 	err = fuse_vnode_get(mp, feo, feo->nodeid, dvp, vpp, cnp, vap->va_type);
-	if (err) {
-		struct fuse_release_in *fri;
-		uint64_t nodeid = feo->nodeid;
-		uint64_t fh_id = foo->fh;
-
-		fdisp_destroy(fdip);
-		fdisp_init(fdip, sizeof(*fri));
-		fdisp_make(fdip, FUSE_RELEASE, mp, nodeid, td, cred);
-		fri = fdip->indata;
-		fri->fh = fh_id;
-		fri->flags = flags;
-		fuse_insert_callback(fdip->tick, fuse_internal_forget_callback);
-		fuse_insert_message(fdip->tick, false);
-		goto out;
-	}
+	if (err)
+		goto undo;
 	ASSERT_VOP_ELOCKED(*vpp, "fuse_vnop_create");
 	fuse_internal_cache_attrs(*vpp, &feo->attr, feo->attr_valid,
 		feo->attr_valid_nsec, NULL, true);
@@ -1247,7 +1243,28 @@ fuse_vnop_create(struct vop_create_args *ap)
 	 */
 	fuse_vnode_clear_attr_cache(dvp);
 	cache_purge_negative(dvp);
+	goto out;
 
+undo:
+	if (nodeid == FUSE_NULL_ID || nodeid == FUSE_ROOT_ID) {
+		/* The reply named no node that we could release */
+	} else if (foo != NULL) {
+		struct fuse_release_in *fri;
+		uint64_t fh_id = foo->fh;
+
+		/* Release the file handle, and then forget the node */
+		fdisp_destroy(fdip);
+		fdisp_init(fdip, sizeof(*fri));
+		fdisp_make(fdip, FUSE_RELEASE, mp, nodeid, td, cred);
+		fri = fdip->indata;
+		fri->fh = fh_id;
+		fri->flags = flags;
+		fuse_insert_callback(fdip->tick, fuse_internal_forget_callback);
+		fuse_insert_message(fdip->tick, false);
+	} else {
+		/* The file was not opened */
+		fuse_internal_forget_send(mp, td, cred, nodeid, 1);
+	}
 out:
 	if (fdip2)
 		fdisp_destroy(fdip2);
