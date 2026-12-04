@@ -29,6 +29,7 @@
  */
 
 extern "C" {
+#include <semaphore.h>
 #include <unistd.h>
 }
 
@@ -187,6 +188,9 @@ TEST_F(Link, bad_inode)
 	const uint64_t src_ino = 42;
 	const uint64_t dst_ino = 43;
 	mode_t mode = S_IFREG | 0644;
+	sem_t sem;
+
+	ASSERT_EQ(0, sem_init(&sem, 0, 0)) << strerror(errno);
 
 	EXPECT_LOOKUP(FUSE_ROOT_ID, RELPATH)
 	.WillOnce(Invoke(ReturnErrno(ENOENT)));
@@ -217,8 +221,14 @@ TEST_F(Link, bad_inode)
 		out.body.entry.entry_valid = UINT64_MAX;
 	})));
 
+	/* The kernel can't use the node in the reply, so it must forget it */
+	expect_forget(src_ino, 1, &sem);
+
 	ASSERT_EQ(-1, link(FULLDST, FULLPATH));
 	ASSERT_EQ(EIO, errno);
+
+	sem_wait(&sem);
+	sem_destroy(&sem);
 }
 
 TEST_F(Link, ok)
@@ -248,6 +258,48 @@ TEST_F(Link, ok)
 	// Check that the original file's nlink count has increased.
 	ASSERT_EQ(0, stat(FULLDST, &sb)) << strerror(errno);
 	EXPECT_EQ(2ul, sb.st_nlink);
+}
+
+/*
+ * The reply to FUSE_LINK counts as a lookup of the file.  The FUSE_FORGET
+ * sent when the vnode is reclaimed must include it.
+ */
+TEST_F(Link, forget)
+{
+	const char FULLPATH[] = "mountpoint/src";
+	const char RELPATH[] = "src";
+	const char FULLDST[] = "mountpoint/dst";
+	const char RELDST[] = "dst";
+	const uint64_t ino = 42;
+	mode_t mode = S_IFREG | 0644;
+	sem_t sem;
+
+	if (geteuid() != 0)
+		GTEST_SKIP() << "Only root may use " << reclaim_mib;
+
+	ASSERT_EQ(0, sem_init(&sem, 0, 0)) << strerror(errno);
+
+	EXPECT_LOOKUP(FUSE_ROOT_ID, RELPATH)
+	.WillOnce(Invoke(ReturnErrno(ENOENT)));
+	EXPECT_LOOKUP(FUSE_ROOT_ID, RELDST)
+	.WillOnce(Invoke(ReturnImmediate([=](auto in __unused, auto& out) {
+		SET_OUT_HEADER_LEN(out, entry);
+		out.body.entry.attr.mode = mode;
+		out.body.entry.nodeid = ino;
+		out.body.entry.attr.nlink = 1;
+		out.body.entry.attr_valid = UINT64_MAX;
+		out.body.entry.entry_valid = UINT64_MAX;
+	})));
+	expect_link(ino, RELPATH, mode, 2);
+	/* One for the lookup and one for the link */
+	expect_forget(ino, 2, &sem);
+
+	ASSERT_EQ(0, link(FULLDST, FULLPATH)) << strerror(errno);
+
+	reclaim_vnode(FULLDST);
+
+	sem_wait(&sem);
+	sem_destroy(&sem);
 }
 
 TEST_F(Link_7_8, ok)

@@ -1482,9 +1482,21 @@ fuse_vnop_link(struct vop_link_args *ap)
 		fuse_warn(data, FSESS_WARN_ILLEGAL_INODE, exterr);
 		fuse_vnode_clear_attr_cache(vp);
 		fuse_vnode_clear_attr_cache(tdvp);
+		/* The server counted a lookup of the node that it named */
+		if (feo->nodeid != 0) {
+			fuse_internal_forget_send(vnode_mount(vp), curthread,
+			    cnp->cn_cred, feo->nodeid, 1);
+		}
 		err = EXTERROR(EIO, exterr);
 		goto out;
 	}
+
+	/*
+	 * Like a reply to FUSE_LOOKUP, a reply to FUSE_LINK adds one to the
+	 * server's lookup count for the node.  Count it here too, so that the
+	 * FUSE_FORGET sent when the vnode is reclaimed releases them all.
+	 */
+	VTOFUD(vp)->nlookup++;
 
 	err = fuse_internal_checkentry(feo, vnode_vtype(vp));
 	if (!err) {
