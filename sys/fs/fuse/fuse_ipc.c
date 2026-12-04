@@ -103,6 +103,7 @@ static void fticket_refresh(struct fuse_ticket *ftick);
 static inline void fticket_reset(struct fuse_ticket *ftick);
 static void fticket_destroy(struct fuse_ticket *ftick);
 static int fticket_wait_answer(struct fuse_ticket *ftick);
+static void fticket_abandon(struct fuse_ticket *ftick);
 static inline int 
 fticket_aw_pull_uio(struct fuse_ticket *ftick,
     struct uio *uio);
@@ -527,6 +528,62 @@ out:
 	sigallowstop(stops_deferred);
 
 	return err;
+}
+
+/*
+ * The owner of ftick has given up waiting for its answer: it was killed, or
+ * the daemon took too long.  Take the ticket off the session's queues, so that
+ * a daemon that never answers does not keep it, and its request and answer
+ * buffers, allocated until the device is closed.  The owner still has its own
+ * reference.  If the daemon answers later, its write fails with ENOENT.
+ */
+static void
+fticket_abandon(struct fuse_ticket *ftick)
+{
+	struct fuse_data *data = ftick->tk_data;
+	struct fuse_ticket *itick, *tick;
+	bool queued = false;
+
+	/* If the daemon hasn't read the request, it never will */
+	fuse_lck_mtx_lock(data->ms_mtx);
+	if (ftick->tk_ms_queued) {
+		STAILQ_REMOVE(&data->ms_head, ftick, fuse_ticket, tk_ms_link);
+		data->ms_count--;
+		ftick->tk_ms_queued = false;
+		queued = true;
+	}
+	fuse_lck_mtx_unlock(data->ms_mtx);
+
+	/* The answer may have come, and taken the ticket off this list */
+	itick = NULL;
+	fuse_lck_mtx_lock(data->aw_mtx);
+	TAILQ_FOREACH(tick, &data->aw_head, tk_aw_link) {
+		if (tick == ftick)
+			break;
+	}
+	if (tick != NULL) {
+		fuse_aw_remove(ftick);
+		if (ftick->irq_unique > 0) {
+			/* As fuse_device_write does for an answered ticket */
+			TAILQ_FOREACH(itick, &data->aw_head, tk_aw_link) {
+				if (itick->tk_unique == ftick->irq_unique) {
+					fuse_aw_remove(itick);
+					break;
+				}
+			}
+			ftick->irq_unique = 0;
+		}
+	}
+	fuse_lck_mtx_unlock(data->aw_mtx);
+
+	if (itick != NULL)
+		fuse_ticket_drop(itick);
+	/* The answer list's reference */
+	if (tick != NULL)
+		fuse_ticket_drop(ftick);
+	/* The message queue's reference */
+	if (queued)
+		fuse_ticket_drop(ftick);
 }
 
 static	inline
@@ -991,6 +1048,7 @@ fdisp_wait_answ(struct fuse_dispatcher *fdip)
 			SDT_PROBE2(fusefs, , ipc, fdisp_wait_answ_error,
 				"IPC: interrupted, already answered", err);
 			fuse_lck_mtx_unlock(fdip->tick->tk_aw_mtx);
+			fticket_abandon(fdip->tick);
 			goto out;
 		} else {
 			/*
@@ -1002,6 +1060,7 @@ fdisp_wait_answ(struct fuse_dispatcher *fdip)
 				"IPC: interrupted, setting to answered", err);
 			fticket_set_answered(fdip->tick);
 			fuse_lck_mtx_unlock(fdip->tick->tk_aw_mtx);
+			fticket_abandon(fdip->tick);
 			return err;
 		}
 	}

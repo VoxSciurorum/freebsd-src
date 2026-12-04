@@ -361,6 +361,50 @@ TEST_F(Intr, enosys)
 }
 
 /*
+ * A process is killed while it waits for the answer to a request that the
+ * server has read.  The kernel must not keep the request.  If the server
+ * answers it later, the answer is refused with ENOENT.
+ */
+TEST_F(Intr, killed)
+{
+	uint64_t lookup_unique = 0;
+	int status;
+
+	EXPECT_LOOKUP(FUSE_ROOT_ID, RELDIRPATH0)
+	.WillOnce(Invoke([&](auto in, auto &out __unused) {
+		/* Don't answer.  Kill the process that is waiting. */
+		lookup_unique = in.header.unique;
+		kill(in.header.pid, SIGKILL);
+	}));
+	/* The kernel may tell us that the lookup was interrupted */
+	EXPECT_CALL(*m_mock, process(
+		ResultOf([&](auto in) {
+			return (in.header.opcode == FUSE_INTERRUPT);
+		}, Eq(true)),
+		_)
+	).Times(AtMost(1))
+	.WillRepeatedly(Invoke([&](auto in __unused, auto &out __unused) {
+		/* No answer */
+	}));
+
+	fork(false, &status, [&] {
+	}, [&]() {
+		access(FULLDIRPATH0, F_OK);
+		return 0;
+	});
+	ASSERT_TRUE(WIFSIGNALED(status));
+	ASSERT_NE(0u, lookup_unique);
+
+	/* The process is gone.  Answer its lookup anyway. */
+	std::unique_ptr<mockfs_buf_out> out(new mockfs_buf_out);
+	out->header.unique = lookup_unique;
+	out->header.error = -EINTR;
+	out->header.len = sizeof(out->header);
+	out->expected_errno = ENOENT;
+	m_mock->write_response(*out);
+}
+
+/*
  * A FUSE filesystem is legally allowed to ignore INTERRUPT operations, and
  * complete the original operation whenever it damn well pleases.
  */
