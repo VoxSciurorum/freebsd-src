@@ -694,7 +694,12 @@ static void ath10k_wmi_tlv_op_rx(struct ath10k *ar, struct sk_buff *skb)
 		break;
 	case WMI_TLV_DEBUG_MESG_EVENTID:
 		ath10k_wmi_event_debug_mesg(ar, skb);
+#if defined(CONFIG_FWLOG)
+		/* ath10k_handle_fwlog_msg() consumed the skb. */
+		return;
+#else
 		break;
+#endif
 	case WMI_TLV_UPDATE_STATS_EVENTID:
 		ath10k_wmi_event_update_stats(ar, skb);
 		break;
