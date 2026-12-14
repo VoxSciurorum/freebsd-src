@@ -1335,12 +1335,13 @@ static int ath10k_htt_tx_hl(struct ath10k_htt *htt, enum ath10k_hw_txrx_mode txm
 			   "Not enough headroom in skb. Current headroom: %u, needed: %u. Reallocating...\n",
 			   skb_headroom(msdu), HTT_TX_HL_NEEDED_HEADROOM);
 		msdu = skb_realloc_headroom(msdu, HTT_TX_HL_NEEDED_HEADROOM);
-		kfree_skb(tmp_skb);
 		if (!msdu) {
+			/* The caller frees the original skb on error. */
 			ath10k_warn(htt->ar, "htt hl tx: Unable to realloc skb!\n");
 			res = -ENOMEM;
 			goto out;
 		}
+		kfree_skb(tmp_skb);
 	}
 
 	if (ar->bus_param.hl_msdu_ids) {
