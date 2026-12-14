@@ -1089,9 +1089,16 @@ static int ath10k_core_get_board_id_from_otp(struct ath10k *ar)
 		   "boot upload otp to 0x%x len %zd for board id\n",
 		   address, ar->normal_mode_fw.fw_file.otp_len);
 
+#if defined(__FreeBSD__)
+	/* XXX Experimental: execute a segmented OTP at its own start. */
+	ret = ath10k_bmi_sgmt_download(ar, &address,
+				       ar->normal_mode_fw.fw_file.otp_data,
+				       ar->normal_mode_fw.fw_file.otp_len);
+#else
 	ret = ath10k_bmi_fast_download(ar, address,
 				       ar->normal_mode_fw.fw_file.otp_data,
 				       ar->normal_mode_fw.fw_file.otp_len);
+#endif
 	if (ret) {
 		ath10k_err(ar, "could not write otp for board id check: %d\n",
 			   ret);
@@ -1283,7 +1290,14 @@ static int ath10k_download_fw(struct ath10k *ar)
 
 	cpu_latency_qos_add_request(&latency_qos, 0);
 
+#if defined(__FreeBSD__)
+	/* XXX Experimental: a segmented image may set its own start. */
+	ret = ath10k_bmi_sgmt_download(ar, &address, data, data_len);
+	if (ret == 0 && address != ar->hw_params.patch_load_addr)
+		ret = ath10k_bmi_set_start(ar, address);
+#else
 	ret = ath10k_bmi_fast_download(ar, address, data, data_len);
+#endif
 
 	cpu_latency_qos_remove_request(&latency_qos);
 
@@ -1783,9 +1797,16 @@ static int ath10k_core_get_ext_board_id_from_otp(struct ath10k *ar)
 		   "boot upload otp to 0x%x len %zd for ext board id\n",
 		   address, ar->normal_mode_fw.fw_file.otp_len);
 
+#if defined(__FreeBSD__)
+	/* XXX Experimental: execute a segmented OTP at its own start. */
+	ret = ath10k_bmi_sgmt_download(ar, &address,
+				       ar->normal_mode_fw.fw_file.otp_data,
+				       ar->normal_mode_fw.fw_file.otp_len);
+#else
 	ret = ath10k_bmi_fast_download(ar, address,
 				       ar->normal_mode_fw.fw_file.otp_data,
 				       ar->normal_mode_fw.fw_file.otp_len);
+#endif
 	if (ret) {
 		ath10k_err(ar, "could not write otp for ext board id check: %d\n",
 			   ret);
@@ -1912,9 +1933,16 @@ static int ath10k_download_and_run_otp(struct ath10k *ar)
 	ath10k_dbg(ar, ATH10K_DBG_BOOT, "boot upload otp to 0x%x len %zd\n",
 		   address, ar->running_fw->fw_file.otp_len);
 
+#if defined(__FreeBSD__)
+	/* XXX Experimental: execute a segmented OTP at its own start. */
+	ret = ath10k_bmi_sgmt_download(ar, &address,
+				       ar->running_fw->fw_file.otp_data,
+				       ar->running_fw->fw_file.otp_len);
+#else
 	ret = ath10k_bmi_fast_download(ar, address,
 				       ar->running_fw->fw_file.otp_data,
 				       ar->running_fw->fw_file.otp_len);
+#endif
 	if (ret) {
 		ath10k_err(ar, "could not write otp (%d)\n", ret);
 		return ret;

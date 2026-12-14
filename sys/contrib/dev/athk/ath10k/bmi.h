@@ -279,6 +279,10 @@ int ath10k_bmi_lz_data(struct ath10k *ar, const void *buffer, u32 length);
 
 int ath10k_bmi_fast_download(struct ath10k *ar, u32 address,
 			     const void *buffer, u32 length);
+#if defined(__FreeBSD__)
+int ath10k_bmi_sgmt_download(struct ath10k *ar, u32 *address,
+			     const void *buffer, u32 length);
+#endif
 int ath10k_bmi_read_soc_reg(struct ath10k *ar, u32 address, u32 *reg_val);
 int ath10k_bmi_write_soc_reg(struct ath10k *ar, u32 address, u32 reg_val);
 int ath10k_bmi_set_start(struct ath10k *ar, u32 address);

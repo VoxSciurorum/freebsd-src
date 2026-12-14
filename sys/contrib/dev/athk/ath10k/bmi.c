@@ -7,6 +7,9 @@
  */
 
 #include <linux/export.h>
+#if defined(__FreeBSD__)
+#include <linux/unaligned.h>
+#endif
 #include "bmi.h"
 #include "hif.h"
 #include "debug.h"
@@ -522,6 +525,77 @@ int ath10k_bmi_fast_download(struct ath10k *ar,
 
 	return ret;
 }
+
+#if defined(__FreeBSD__)
+/*
+ * XXX Experimental, not from upstream.  Load a segmented ("SGMT")
+ * image, as shipped with the Windows USB driver, using BMI writes.
+ * ath10k_hw_diag_fast_download() handles this format only through
+ * the diag copy engine, which USB and SDIO do not have.
+ *
+ * If the image sets a start address, it is returned in *address;
+ * otherwise *address is unchanged.  An image without the SGMT magic
+ * is passed to ath10k_bmi_fast_download() at *address.
+ */
+int ath10k_bmi_sgmt_download(struct ath10k *ar, u32 *address,
+			     const void *buffer, u32 length)
+{
+	const u8 *p = buffer;
+	u32 addr, left, len;
+	int ret;
+
+	if (length < 8 ||
+	    get_unaligned_le32(p) != BMI_SGMTFILE_MAGIC_NUM)
+		return ath10k_bmi_fast_download(ar, *address, buffer, length);
+
+	if (get_unaligned_le32(p + 4) != 0) {
+		ath10k_warn(ar, "compressed segmented image not supported\n");
+		return -EINVAL;
+	}
+
+	p += 8;
+	left = length - 8;
+	while (left >= 8) {
+		/* Segments are not padded, so headers may be unaligned. */
+		addr = get_unaligned_le32(p);
+		len = get_unaligned_le32(p + 4);
+		p += 8;
+		left -= 8;
+
+		switch (len) {
+		case BMI_SGMTFILE_DONE:
+			return 0;
+		case BMI_SGMTFILE_BEGINADDR:
+			ath10k_dbg(ar, ATH10K_DBG_BMI,
+				   "bmi sgmt start address 0x%x\n", addr);
+			*address = addr;
+			continue;
+		case BMI_SGMTFILE_BDDATA:
+		case BMI_SGMTFILE_EXEC:
+			ath10k_warn(ar, "unsupported image segment 0x%x\n",
+				    len);
+			return -EINVAL;
+		}
+
+		if (len > left) {
+			ath10k_warn(ar, "image segment truncated: %u > %u\n",
+				    len, left);
+			return -EINVAL;
+		}
+
+		ath10k_dbg(ar, ATH10K_DBG_BMI,
+			   "bmi sgmt segment 0x%x length %u\n", addr, len);
+		ret = ath10k_bmi_write_memory(ar, addr, p, len);
+		if (ret)
+			return ret;
+		p += len;
+		left -= len;
+	}
+
+	ath10k_warn(ar, "segmented image has no end marker\n");
+	return -EINVAL;
+}
+#endif
 
 int ath10k_bmi_set_start(struct ath10k *ar, u32 address)
 {
