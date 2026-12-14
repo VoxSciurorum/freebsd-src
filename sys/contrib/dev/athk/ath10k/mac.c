@@ -10169,6 +10169,18 @@ int ath10k_mac_register(struct ath10k *ar)
 	ar->hw->sta_data_size = sizeof(struct ath10k_sta);
 	ar->hw->txq_data_size = sizeof(struct ath10k_txq);
 
+#if defined(__FreeBSD__)
+	/*
+	 * LinuxKPI allocates transmit skbs with only extra_tx_headroom
+	 * and cannot reallocate headroom.  Reserve room for the headers
+	 * ath10k_htt_tx_hl() and ath10k_htc_send_hl() prepend.
+	 */
+	if (ar->bus_param.dev_type == ATH10K_DEV_TYPE_HL)
+		ar->hw->extra_tx_headroom += sizeof(struct htt_cmd_hdr) +
+			sizeof(struct htt_data_tx_desc) +
+			sizeof(struct ath10k_htc_hdr);
+#endif
+
 	ar->hw->max_listen_interval = ATH10K_MAX_HW_LISTEN_INTERVAL;
 
 	if (test_bit(WMI_SERVICE_BEACON_OFFLOAD, ar->wmi.svc_map)) {
