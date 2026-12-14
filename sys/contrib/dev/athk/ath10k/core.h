@@ -1212,6 +1212,10 @@ struct ath10k {
 	struct sk_buff_head wmi_mgmt_tx_queue;
 
 	enum ath10k_state state;
+#if defined(__FreeBSD__)
+	/* Firmware started at probe and still running; see core.c. */
+	bool fw_kept_running;
+#endif
 
 	struct work_struct register_work;
 	struct work_struct restart_work;

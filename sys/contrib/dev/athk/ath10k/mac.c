@@ -5233,6 +5233,16 @@ static int ath10k_start(struct ieee80211_hw *hw)
 
 	spin_unlock_bh(&ar->data_lock);
 
+#if defined(__FreeBSD__)
+	/* XXX Experimental.  Use firmware left running by probe (USB). */
+	if (ar->fw_kept_running) {
+		ar->fw_kept_running = false;
+		ath10k_dbg(ar, ATH10K_DBG_BOOT,
+			   "mac start using firmware from probe\n");
+		goto core_started;
+	}
+#endif
+
 	ret = ath10k_hif_power_up(ar, ATH10K_FIRMWARE_MODE_NORMAL);
 	if (ret) {
 		ath10k_err(ar, "Could not init hif: %d\n", ret);
@@ -5245,6 +5255,10 @@ static int ath10k_start(struct ieee80211_hw *hw)
 		ath10k_err(ar, "Could not init core: %d\n", ret);
 		goto err_power_down;
 	}
+
+#if defined(__FreeBSD__)
+core_started:
+#endif
 
 	if (ar->sys_cap_info & WMI_TLV_SYS_CAP_INFO_RFKILL) {
 		ret = ath10k_mac_rfkill_config(ar);

@@ -3627,6 +3627,18 @@ static int ath10k_core_probe_fw(struct ath10k *ar)
 	}
 
 	ath10k_debug_print_boot_info(ar);
+#if defined(__FreeBSD__)
+	/*
+	 * XXX Experimental.  A USB target cannot be reset without
+	 * disconnecting from the bus, so it cannot download firmware a
+	 * second time.  Leave the firmware running for ath10k_start().
+	 */
+	if (ar->hif.bus == ATH10K_BUS_USB) {
+		ar->fw_kept_running = true;
+		mutex_unlock(&ar->conf_mutex);
+		return 0;
+	}
+#endif
 	ath10k_core_stop(ar);
 
 	mutex_unlock(&ar->conf_mutex);
@@ -3645,6 +3657,23 @@ err_power_down:
 
 	return ret;
 }
+
+#if defined(__FreeBSD__)
+/* Stop firmware left running by ath10k_core_probe_fw(), if any. */
+static void ath10k_core_stop_kept_fw(struct ath10k *ar)
+{
+	mutex_lock(&ar->conf_mutex);
+	if (!ar->fw_kept_running) {
+		mutex_unlock(&ar->conf_mutex);
+		return;
+	}
+	ar->fw_kept_running = false;
+	ath10k_core_stop(ar);
+	mutex_unlock(&ar->conf_mutex);
+
+	ath10k_hif_power_down(ar);
+}
+#endif
 
 static void ath10k_core_register_work(struct work_struct *work)
 {
@@ -3715,6 +3744,9 @@ err_unregister_coredump:
 err_unregister_mac:
 	ath10k_mac_unregister(ar);
 err_release_fw:
+#if defined(__FreeBSD__)
+	ath10k_core_stop_kept_fw(ar);
+#endif
 	ath10k_core_free_firmware_files(ar);
 err:
 	/* TODO: It's probably a good idea to release device from the driver
@@ -3755,6 +3787,10 @@ void ath10k_core_unregister(struct ath10k *ar)
 	 * unhappy about callback failures.
 	 */
 	ath10k_mac_unregister(ar);
+#if defined(__FreeBSD__)
+	/* The interface may never have been started. */
+	ath10k_core_stop_kept_fw(ar);
+#endif
 
 	ath10k_testmode_destroy(ar);
 
